@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block title %}{{ deck.deck_name }} - Game History{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1>{{ deck.deck_name }} - Game History</h1>
+    
+    <div class="alert alert-info">
+        <div class="row">
+            <div class="col-md-3">
+                <strong>Total Games:</strong> {{ stats.total }}
+            </div>
+            <div class="col-md-3">
+                <strong class="text-success">Wins:</strong> {{ stats.wins }}
+            </div>
+            <div class="col-md-3">
+                <strong class="text-danger">Losses:</strong> {{ stats.losses }}
+            </div>
+            <div class="col-md-3">
+                <strong>Win Rate:</strong> 
+                {% if stats.total > 0 %}
+                {{ stats.win_rate }}%
+                {% else %}
+                -
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    
+    {% if games %}
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>Result</th>
+                <th>Opponents</th>
+                <th>Notes</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for game in games %}
+            <tr>
+                <td>{{ game.game_date }}</td>
+                <td>
+                    {% if game.result == 'W' %}
+                    <span class="badge bg-success">{{ game.result }}</span>
+                    {% elif game.result == 'L' %}
+                    <span class="badge bg-danger">{{ game.result }}</span>
+                    {% elif game.result == 'D' %}
+                    <span class="badge bg-secondary">{{ game.result }}</span>
+                    {% else %}
+                    <span class="badge bg-dark">{{ game.result }}</span>
+                    {% endif %}
+                </td>
+                <td>{{ game.opponent_count or '-' }}</td>
+                <td>{{ game.notes or '-' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="alert alert-info">
+        No games recorded yet.
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

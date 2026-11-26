@@ -202,7 +202,7 @@ def import_deck():
 @edh_bp.route('/edh/gallery')
 @require_feature("edh_decks")
 def edh_gallery():
-    """Renders the EDH Gallery View."""
+    """Renders the EDH Gallery View with integrated Challenge Dashboard."""
     db = get_db() 
     
     decks = db.cursor.execute('''
@@ -218,8 +218,33 @@ def edh_gallery():
         ORDER BY d.deck_name DESC
     ''').fetchall()
     
+    # Fetch challenge dashboard data
+    challenge_decks = db.cursor.execute('''
+        SELECT 
+            d.deck_id,
+            d.deck_name, 
+            d.color_identity,
+            cs.slot_id,
+            cs.lifecycle,
+            COUNT(gr.game_id) as game_count,
+            SUM(CASE WHEN gr.result = 'W' THEN 1 ELSE 0 END) as wins,
+            SUM(CASE WHEN gr.result = 'L' THEN 1 ELSE 0 END) as losses,
+            SUM(CASE WHEN gr.result = 'D' THEN 1 ELSE 0 END) as draws
+        FROM challenge_slots cs
+        LEFT JOIN edh_decks d ON cs.edh_deck_id = d.deck_id
+        LEFT JOIN game_records gr ON d.deck_id = gr.edh_deck_id
+        GROUP BY cs.slot_id
+        ORDER BY cs.slot_id
+    ''').fetchall()
+    
+    challenge_dashboard = {
+        'decks': challenge_decks,
+        'slots_filled': sum(1 for d in challenge_decks if d['deck_id'] is not None),
+        'total_games': sum(d['game_count'] or 0 for d in challenge_decks),
+    }
+    
     db.close()
-    return render_template('edh_gallery.html', decks=decks)
+    return render_template('edh_gallery.html', decks=decks, challenge_dashboard=challenge_dashboard)
 
 @edh_bp.route('/edh/view/<deck_name>')
 @require_feature("edh_decks")
@@ -230,12 +255,15 @@ def edh_view(deck_name):
         
     db = get_db()
     
-    # 1. Get Deck & Commander Info
+    # 1. Get Deck & Commander Info (including new metadata columns)
     deck = db.cursor.execute('''
         SELECT 
             d.deck_id, 
             d.deck_name, 
             d.color_identity, 
+            d.description,
+            d.deck_status,
+            d.last_played,
             cd.name AS commander_name, 
             cp.image_url
         FROM edh_decks d
@@ -363,6 +391,59 @@ def edh_view(deck_name):
         cards=active_categories, 
         mana_curve=mana_curve_percentages
     )
+    
+@edh_bp.route('/deck/<int:deck_id>/update-metadata', methods=['POST'])
+@login_required
+@admin_required
+def update_deck_metadata(deck_id):
+    """Update deck metadata: description, status, last_played."""
+    db = get_db()
+    
+    # Fetch the deck to get its name for redirect
+    deck_row = db.cursor.execute(
+        "SELECT deck_name FROM edh_decks WHERE deck_id = ?", 
+        (deck_id,)
+    ).fetchone()
+    
+    if not deck_row:
+        db.close()
+        abort(404, description="Deck not found.")
+    
+    deck_name = deck_row['deck_name']
+    
+    # Get form data
+    description = request.form.get('description', '').strip()
+    deck_status = request.form.get('deck_status', 'active').strip()
+    update_last_played = request.form.get('update_last_played', 'off') == 'on'
+    
+    # Validate status
+    valid_statuses = ['active', 'retired', 'testing', 'paused']
+    if deck_status not in valid_statuses:
+        deck_status = 'active'
+        flash('Invalid status selected. Defaulting to active.', 'warning')
+    
+    # Build update query
+    if update_last_played:
+        from datetime import datetime
+        last_played_str = datetime.now().isoformat()
+        db.cursor.execute('''
+            UPDATE edh_decks 
+            SET description = ?, deck_status = ?, last_played = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE deck_id = ?
+        ''', (description, deck_status, last_played_str, deck_id))
+        flash(f'Deck metadata updated. Last played: now.', 'success')
+    else:
+        db.cursor.execute('''
+            UPDATE edh_decks 
+            SET description = ?, deck_status = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE deck_id = ?
+        ''', (description, deck_status, deck_id))
+        flash('Deck metadata updated.', 'success')
+    
+    db.commit()
+    db.close()
+    
+    return redirect(url_for('edh.edh_view', deck_name=deck_name))
     
 @edh_bp.route('/deck/<int:deck_id>/add/<string:scryfall_id>', methods=['POST'])
 @login_required
@@ -544,3 +625,488 @@ def assign_card_to_deck(deck_id, oracle_id):
     
     flash("Card successfully assigned to deck!", "success")
     return redirect(url_for('edh.edh_view', deck_name=deck_name))
+
+
+# ============================================================================
+# PHASE 3: COPY-TO-DECK LINKING ENDPOINTS
+# ============================================================================
+
+@edh_bp.route('/deck/<int:deck_id>/checklist')
+@login_required
+def deck_checklist(deck_id):
+    """Generate and display deck checklist with linked copies grouped by location."""
+    db = get_db()
+    try:
+        # Get deck info
+        deck = db.cursor.execute(
+            "SELECT deck_id, deck_name, edh_color FROM edh_decks WHERE deck_id = ?",
+            (deck_id,)
+        ).fetchone()
+        
+        if not deck:
+            abort(404, description="Deck not found")
+        
+        # Get all required cards for the deck
+        cards = db.cursor.execute("""
+            SELECT DISTINCT cd.scryfall_id, cd.card_name
+            FROM card_definitions cd
+            WHERE cd.deck_id = ?
+            ORDER BY cd.card_name
+        """, (deck_id,)).fetchall()
+        
+        checklist = {
+            "deck_info": {
+                "deck_id": deck['deck_id'],
+                "deck_name": deck['deck_name'],
+                "edh_color": deck['edh_color']
+            },
+            "groups": {},
+            "summary": {"total": 0, "linked": 0, "missing": 0}
+        }
+        
+        for card in cards:
+            scryfall_id, card_name = card['scryfall_id'], card['card_name']
+            
+            # Get existing links for this card
+            links = db.cursor.execute("""
+                SELECT copy_link_id, inventory_copy_id, is_primary
+                FROM copy_links
+                WHERE edh_deck_id = ? AND edh_deck_card_scryfall_id = ?
+                ORDER BY is_primary DESC, copy_link_id
+            """, (deck_id, scryfall_id)).fetchall()
+            
+            group_name = "Missing"
+            if links:
+                # Get primary link's location
+                primary = next((l for l in links if l['is_primary']), links[0])
+                inv = db.cursor.execute(
+                    "SELECT i.location_id, l.location_name FROM inventory i "
+                    "LEFT JOIN locations l ON i.location_id = l.location_id "
+                    "WHERE i.instance_id = ?",
+                    (primary['inventory_copy_id'],)
+                ).fetchone()
+                if inv:
+                    group_name = inv['location_name'] or f"Location {inv['location_id']}"
+            
+            if group_name not in checklist["groups"]:
+                checklist["groups"][group_name] = []
+            
+            card_entry = {
+                "card_name": card_name,
+                "scryfall_id": scryfall_id,
+                "linked": len(links),
+                "missing": 0 if links else 1,
+                "links": [dict(link) for link in links]
+            }
+            
+            checklist["groups"][group_name].append(card_entry)
+            checklist["summary"]["total"] += 1
+            checklist["summary"]["linked"] += min(1, len(links))
+            if not links:
+                checklist["summary"]["missing"] += 1
+        
+        return render_template('edh/deck-checklist.html', checklist=checklist)
+    
+    finally:
+        db.close()
+
+
+@edh_bp.route('/deck/<int:deck_id>/link-copy', methods=['POST'])
+@login_required
+@admin_required
+def link_copy_to_deck(deck_id):
+    """Manually link an inventory copy to a deck card."""
+    db = get_db()
+    try:
+        inventory_copy_id = request.form.get('inventory_copy_id', type=int)
+        scryfall_id = request.form.get('scryfall_id')
+        
+        if not inventory_copy_id or not scryfall_id:
+            return {'error': 'Missing inventory_copy_id or scryfall_id'}, 400
+        
+        # Mark inventory as in_deck
+        db.cursor.execute(
+            "UPDATE inventory SET in_deck = 1 WHERE instance_id = ?",
+            (inventory_copy_id,)
+        )
+        
+        # Create link
+        db.cursor.execute("""
+            INSERT INTO copy_links 
+            (inventory_copy_id, edh_deck_id, edh_deck_card_scryfall_id, is_primary, source)
+            VALUES (?, ?, ?, ?, ?)
+        """, (inventory_copy_id, deck_id, scryfall_id, True, 'manual'))
+        
+        link_id = db.cursor.lastrowid
+        db.commit()
+        
+        return {'success': True, 'link_id': link_id}, 200
+    
+    except Exception as e:
+        db.cursor.execute("ROLLBACK")
+        return {'error': str(e)}, 500
+    finally:
+        db.close()
+
+
+@edh_bp.route('/deck/<int:deck_id>/unlink-copy/<int:link_id>', methods=['POST'])
+@login_required
+@admin_required
+def unlink_copy_from_deck(deck_id, link_id):
+    """Remove a link between inventory copy and deck."""
+    db = get_db()
+    try:
+        # Get the inventory copy
+        link = db.cursor.execute(
+            "SELECT inventory_copy_id FROM copy_links WHERE copy_link_id = ?",
+            (link_id,)
+        ).fetchone()
+        
+        if not link:
+            return {'error': 'Link not found'}, 404
+        
+        inventory_id = link['inventory_copy_id']
+        
+        # Delete the link
+        db.cursor.execute(
+            "DELETE FROM copy_links WHERE copy_link_id = ?",
+            (link_id,)
+        )
+        
+        # Check if this inventory copy has other links
+        other_links = db.cursor.execute(
+            "SELECT COUNT(*) as cnt FROM copy_links WHERE inventory_copy_id = ?",
+            (inventory_id,)
+        ).fetchone()
+        
+        # If no other links, mark as not in deck
+        if other_links['cnt'] == 0:
+            db.cursor.execute(
+                "UPDATE inventory SET in_deck = 0 WHERE instance_id = ?",
+                (inventory_id,)
+            )
+        
+        db.commit()
+        return {'success': True}, 200
+    
+    except Exception as e:
+        db.cursor.execute("ROLLBACK")
+        return {'error': str(e)}, 500
+    finally:
+        db.close()
+
+
+@edh_bp.route('/deck/<int:deck_id>/auto-match', methods=['POST'])
+@login_required
+@admin_required
+def auto_match_copies(deck_id):
+    """Auto-match unlinked copies to deck requirements."""
+    db = get_db()
+    try:
+        result = {"matched": 0, "skipped": 0, "errors": [], "matches": []}
+        
+        # Get deck requirements
+        cards = db.cursor.execute("""
+            SELECT DISTINCT cd.scryfall_id, cd.card_name
+            FROM card_definitions cd
+            WHERE cd.deck_id = ?
+        """, (deck_id,)).fetchall()
+        
+        for card in cards:
+            scryfall_id, card_name = card['scryfall_id'], card['card_name']
+            
+            # Check if already linked
+            existing = db.cursor.execute(
+                "SELECT COUNT(*) as cnt FROM copy_links WHERE edh_deck_id = ? AND edh_deck_card_scryfall_id = ?",
+                (deck_id, scryfall_id)
+            ).fetchone()
+            
+            if existing['cnt'] > 0:
+                continue
+            
+            # Find best available copy (NM, non-foil preferred)
+            best_copy = db.cursor.execute("""
+                SELECT i.instance_id, i.location_id, i.condition, i.finish
+                FROM inventory i
+                WHERE i.scryfall_id = ? AND i.in_deck = 0 AND i.is_surplus = 0
+                ORDER BY 
+                    CASE WHEN i.condition = 'NM' THEN 0 ELSE 1 END,
+                    CASE WHEN i.finish = 'nonfoil' THEN 0 ELSE 1 END,
+                    i.instance_id
+                LIMIT 1
+            """, (scryfall_id,)).fetchone()
+            
+            if best_copy:
+                # Create link
+                db.cursor.execute(
+                    "UPDATE inventory SET in_deck = 1 WHERE instance_id = ?",
+                    (best_copy['instance_id'],)
+                )
+                
+                db.cursor.execute("""
+                    INSERT INTO copy_links 
+                    (inventory_copy_id, edh_deck_id, edh_deck_card_scryfall_id, is_primary, source)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (best_copy['instance_id'], deck_id, scryfall_id, True, 'auto'))
+                
+                result["matched"] += 1
+                result["matches"].append({
+                    "card_name": card_name,
+                    "copy_id": best_copy['instance_id']
+                })
+            else:
+                result["skipped"] += 1
+        
+        db.commit()
+        return result, 200
+    
+    except Exception as e:
+        db.cursor.execute("ROLLBACK")
+        return {'error': str(e)}, 500
+    finally:
+        db.close()
+
+
+@edh_bp.route('/api/deck/<int:deck_id>/links-json')
+@login_required
+def deck_links_json(deck_id):
+    """Export deck links as JSON for external tools (DeckSystem, etc)."""
+    db = get_db()
+    try:
+        deck = db.cursor.execute(
+            "SELECT deck_id, deck_name FROM edh_decks WHERE deck_id = ?",
+            (deck_id,)
+        ).fetchone()
+        
+        if not deck:
+            return {'error': 'Deck not found'}, 404
+        
+        links = db.cursor.execute("""
+            SELECT cl.copy_link_id, cl.inventory_copy_id, cl.edh_deck_card_scryfall_id, 
+                   cl.is_primary, i.finish
+            FROM copy_links cl
+            JOIN inventory i ON cl.inventory_copy_id = i.instance_id
+            WHERE cl.edh_deck_id = ?
+            ORDER BY cl.edh_deck_card_scryfall_id, cl.is_primary DESC
+        """, (deck_id,)).fetchall()
+        
+        return {
+            "deck_id": deck['deck_id'],
+            "deck_name": deck['deck_name'],
+            "links": [dict(link) for link in links]
+        }, 200
+    
+    finally:
+        db.close()
+
+
+# ============================================================================
+# PHASE 4: CHALLENGE INTEGRATION ENDPOINTS
+# ============================================================================
+
+@edh_bp.route('/challenge/dashboard')
+@login_required
+def challenge_dashboard():
+    """Display challenge progress dashboard for all decks."""
+    db = get_db()
+    try:
+        # Get all decks with challenge slot assignments
+        decks = db.cursor.execute("""
+            SELECT ed.deck_id, ed.deck_name, ed.challenge_slot_id, ed.external_deck_id,
+                   cs.color_identity, cs.lifecycle, cs.milestones_json,
+                   COUNT(gr.game_id) as game_count,
+                   SUM(CASE WHEN gr.result = 'W' THEN 1 ELSE 0 END) as wins,
+                   SUM(CASE WHEN gr.result = 'L' THEN 1 ELSE 0 END) as losses,
+                   SUM(CASE WHEN gr.result = 'D' THEN 1 ELSE 0 END) as draws
+            FROM edh_decks ed
+            LEFT JOIN challenge_slots cs ON ed.challenge_slot_id = cs.slot_id
+            LEFT JOIN game_records gr ON ed.deck_id = gr.edh_deck_id
+            GROUP BY ed.deck_id
+            ORDER BY cs.color_identity, ed.deck_name
+        """).fetchall()
+        
+        dashboard = {
+            "decks": [dict(deck) for deck in decks],
+            "total_decks": len(decks),
+            "slots_filled": sum(1 for d in decks if d['challenge_slot_id'])
+        }
+        
+        return render_template('edh/challenge-dashboard.html', dashboard=dashboard)
+    
+    finally:
+        db.close()
+
+
+@edh_bp.route('/challenge/<int:slot_id>')
+@login_required
+def challenge_slot_detail(slot_id):
+    """View challenge slot details with deck, copies, and game history."""
+    db = get_db()
+    try:
+        # Get slot info
+        slot = db.cursor.execute(
+            "SELECT * FROM challenge_slots WHERE slot_id = ?",
+            (slot_id,)
+        ).fetchone()
+        
+        if not slot:
+            abort(404, description="Challenge slot not found")
+        
+        # Get assigned deck
+        deck = db.cursor.execute(
+            "SELECT * FROM edh_decks WHERE challenge_slot_id = ?",
+            (slot_id,)
+        ).fetchone()
+        
+        # Get copies linked to this deck
+        copies = []
+        if deck:
+            copies = db.cursor.execute("""
+                SELECT i.instance_id, i.scryfall_id, cd.card_name, i.finish, i.condition,
+                       l.location_name
+                FROM copy_links cl
+                JOIN inventory i ON cl.inventory_copy_id = i.instance_id
+                JOIN card_definitions cd ON cd.scryfall_id = i.scryfall_id
+                LEFT JOIN locations l ON i.location_id = l.location_id
+                WHERE cl.edh_deck_id = ?
+            """, (deck['deck_id'],)).fetchall()
+        
+        # Get game history
+        games = []
+        if deck:
+            games = db.cursor.execute("""
+                SELECT * FROM game_records 
+                WHERE edh_deck_id = ?
+                ORDER BY game_date DESC
+                LIMIT 20
+            """, (deck['deck_id'],)).fetchall()
+        
+        return render_template(
+            'edh/challenge-slot-detail.html',
+            slot=dict(slot) if slot else None,
+            deck=dict(deck) if deck else None,
+            copies=[dict(c) for c in copies],
+            games=[dict(g) for g in games]
+        )
+    
+    finally:
+        db.close()
+
+
+@edh_bp.route('/deck/<int:deck_id>/games')
+@login_required
+def deck_game_history(deck_id):
+    """Display game history for a deck."""
+    db = get_db()
+    try:
+        deck = db.cursor.execute(
+            "SELECT * FROM edh_decks WHERE deck_id = ?",
+            (deck_id,)
+        ).fetchone()
+        
+        if not deck:
+            abort(404, description="Deck not found")
+        
+        games = db.cursor.execute("""
+            SELECT * FROM game_records 
+            WHERE edh_deck_id = ?
+            ORDER BY game_date DESC
+        """, (deck_id,)).fetchall()
+        
+        # Calculate stats
+        stats = {
+            "total": len(games),
+            "wins": sum(1 for g in games if g['result'] == 'W'),
+            "losses": sum(1 for g in games if g['result'] == 'L'),
+            "draws": sum(1 for g in games if g['result'] == 'D')
+        }
+        
+        if stats["total"] > 0:
+            stats["win_rate"] = round(100 * stats["wins"] / stats["total"], 1)
+        
+        return render_template(
+            'edh/game-history.html',
+            deck=dict(deck) if deck else None,
+            games=[dict(g) for g in games],
+            stats=stats
+        )
+    
+    finally:
+        db.close()
+
+
+@edh_bp.route('/admin/challenge-import', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def challenge_import():
+    """Import challenge slot data and game records."""
+    db = get_db()
+    try:
+        if request.method == 'GET':
+            return render_template('admin/challenge-import.html')
+        
+        # POST: Handle import
+        file = request.files.get('file')
+        if not file:
+            return {'error': 'No file provided'}, 400
+        
+        import json
+        try:
+            data = json.load(file.stream)
+        except json.JSONDecodeError:
+            return {'error': 'Invalid JSON format'}, 400
+        
+        result = {"imported": 0, "skipped": 0, "errors": []}
+        
+        # Import challenge slots
+        for slot_data in data.get('slots', []):
+            try:
+                # Check if slot exists
+                existing = db.cursor.execute(
+                    "SELECT slot_id FROM challenge_slots WHERE slot_id = ?",
+                    (slot_data.get('slot_id'),)
+                ).fetchone()
+                
+                if existing:
+                    result["skipped"] += 1
+                    continue
+                
+                # Create new slot
+                db.cursor.execute("""
+                    INSERT INTO challenge_slots 
+                    (slot_id, color_identity, lifecycle, milestones_json)
+                    VALUES (?, ?, ?, ?)
+                """, (
+                    slot_data.get('slot_id'),
+                    slot_data.get('color_identity'),
+                    slot_data.get('lifecycle', 'active'),
+                    json.dumps(slot_data.get('milestones', {}))
+                ))
+                result["imported"] += 1
+            
+            except Exception as e:
+                result["errors"].append(f"Slot {slot_data.get('slot_id')}: {str(e)}")
+        
+        # Import game records
+        for game_data in data.get('games', []):
+            try:
+                db.cursor.execute("""
+                    INSERT OR IGNORE INTO game_records
+                    (edh_deck_id, game_date, result, opponent_count, notes)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (
+                    game_data.get('edh_deck_id'),
+                    game_data.get('game_date'),
+                    game_data.get('result'),
+                    game_data.get('opponent_count', 0),
+                    game_data.get('notes')
+                ))
+            
+            except Exception as e:
+                result["errors"].append(f"Game: {str(e)}")
+        
+        db.commit()
+        return result, 200
+    
+    finally:
+        db.close()

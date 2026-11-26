@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ deck['deck_name'] }} - View{% endblock %}
 
+{% block css_files %}
+    {{ super() }}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/deck-metadata.css') }}">
+{% endblock %}
+
 {% block style %}
 {{ super() }}
     .deck-page {
@@ -599,6 +604,225 @@
             gap: 6px;
         }
     }
+
+    /* Deck Metadata Form Styles - Using Design System */
+    .deck-metadata-form {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+    }
+
+    .form-group {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .form-label {
+        color: var(--site-text-muted);
+        font-size: var(--site-font-size-sm);
+        font-weight: var(--site-font-weight-semi-bold);
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
+    }
+
+    .form-select,
+    .form-textarea {
+        background-color: var(--site-surface-input);
+        border: var(--site-border-width) solid var(--site-border);
+        border-radius: var(--site-radius-sm);
+        color: var(--site-text);
+        font-family: inherit;
+        font-size: var(--site-font-size-md);
+        padding: var(--site-space-md);
+        transition: all var(--site-transition-normal);
+    }
+
+    .form-select {
+        appearance: none;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23ffca28' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right var(--site-space-md) center;
+        padding-right: calc(var(--site-space-lg) * 1.5);
+        cursor: pointer;
+    }
+
+    .form-select:hover {
+        border-color: var(--site-accent-gold-soft);
+        background-color: var(--site-surface);
+    }
+
+    .form-select:focus,
+    .form-textarea:focus {
+        outline: none;
+        border-color: var(--site-accent-gold);
+        box-shadow: 0 0 0 2px rgba(255, 202, 40, 0.1);
+        background-color: var(--site-surface-3);
+    }
+
+    .form-textarea {
+        resize: vertical;
+        min-height: 100px;
+        font-size: var(--site-font-size-md);
+        line-height: 1.5;
+    }
+
+    .form-textarea::placeholder {
+        color: var(--site-text-disabled);
+    }
+
+    .checkbox-group {
+        flex-direction: row;
+        align-items: center;
+        padding: var(--site-space-md);
+        background-color: var(--site-surface);
+        border-radius: var(--site-radius-sm);
+        border: var(--site-border-width) solid var(--site-border-soft);
+    }
+
+    .checkbox-label {
+        display: flex;
+        align-items: center;
+        gap: var(--site-space-md);
+        color: var(--site-text);
+        font-size: var(--site-font-size-md);
+        cursor: pointer;
+        margin: 0;
+    }
+
+    .checkbox-label input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        cursor: pointer;
+        accent-color: var(--site-accent-gold);
+    }
+
+    .last-played-info {
+        color: var(--site-text-soft);
+        font-size: var(--site-font-size-sm);
+        padding: var(--site-space-md);
+        background-color: rgba(255, 202, 40, 0.08);
+        border-radius: var(--site-radius-sm);
+        border-left: 3px solid var(--site-accent-gold);
+    }
+
+    .last-played-info small {
+        display: block;
+        color: var(--site-text-muted);
+    }
+
+    .submit-metadata {
+        background-color: var(--site-accent-gold);
+        color: var(--site-text-inverse);
+        border: none;
+        font-weight: var(--site-font-weight-semi-bold);
+        padding: var(--site-space-md) var(--site-space-lg);
+        border-radius: var(--site-radius-sm);
+        cursor: pointer;
+        transition: all var(--site-transition-normal);
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        font-size: var(--site-font-size-md);
+    }
+
+    .submit-metadata:hover {
+        background-color: var(--site-accent-gold-strong);
+        box-shadow: 0 4px 12px rgba(255, 202, 40, 0.3);
+        transform: translateY(-1px);
+    }
+
+    .submit-metadata:active {
+        transform: translateY(0);
+    }
+
+    .submit-metadata:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        transform: none;
+    }
+
+    /* Tab System for Deck Detail */
+    .deck-tabs {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 16px;
+        border-bottom: 2px solid var(--site-border);
+        padding: 0;
+    }
+
+    .deck-tab {
+        background: none;
+        border: none;
+        color: var(--site-text-muted);
+        font-size: var(--site-font-size-md);
+        font-weight: var(--site-font-weight-semi-bold);
+        padding: 12px 20px;
+        cursor: pointer;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        border-bottom: 3px solid transparent;
+        transition: all var(--site-transition-normal);
+        margin-bottom: -2px;
+    }
+
+    .deck-tab:hover {
+        color: var(--site-text);
+        border-bottom-color: rgba(255, 202, 40, 0.3);
+    }
+
+    .deck-tab.active {
+        color: var(--site-accent-gold);
+        border-bottom-color: var(--site-accent-gold);
+    }
+
+    .tab-content {
+        display: none;
+    }
+
+    .tab-content.active {
+        display: block;
+    }
+
+    /* Spacious metadata form in Challenge tab */
+    .challenge-metadata-form {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+        padding: 20px 0;
+    }
+
+    .challenge-metadata-form .form-group {
+        gap: 12px;
+    }
+
+    .challenge-metadata-form .form-label {
+        font-size: var(--site-font-size-md);
+        margin-bottom: 8px;
+    }
+
+    .challenge-metadata-form .form-select,
+    .challenge-metadata-form .form-textarea {
+        padding: 16px;
+        font-size: 1rem;
+        min-height: 44px;
+    }
+
+    .challenge-metadata-form .form-textarea {
+        min-height: 180px;
+        font-size: 1rem;
+    }
+
+    .challenge-metadata-form .checkbox-group {
+        padding: 20px;
+        gap: 16px;
+    }
+
+    .challenge-metadata-form .submit-metadata {
+        align-self: flex-start;
+        padding: 14px 32px;
+        font-size: var(--site-font-size-md);
+        margin-top: 16px;
+    }
 {% endblock style %}
 
 {% block content %}
@@ -612,6 +836,17 @@
 
     <div class="deck-container">
         <aside class="commander-sidebar {% if current_user.is_authenticated and current_user.role == 'admin' %}commander-sidebar-admin{% endif %}">
+
+            <!-- Tab Navigation -->
+            {% if current_user.is_authenticated and current_user.role == 'admin' %}
+            <div class="deck-tabs">
+                <button class="deck-tab active" data-tab="commander">Commander</button>
+                <button class="deck-tab" data-tab="challenge">32 Deck Challenge</button>
+            </div>
+            {% endif %}
+
+            <!-- COMMANDER TAB -->
+            <div id="commander" class="tab-content active">
 
 
             <div class="vault-panel commander-card">
@@ -652,6 +887,61 @@
             </div>
             {% endif %}
 
+            <!-- Deck Metadata Editor -->
+            {% if current_user.is_authenticated and current_user.role == 'admin' %}
+            <div class="vault-panel">
+                <div class="vault-panel-inner">
+                    <h3 class="panel-heading">Deck Info</h3>
+
+                    <form action="{{ url_for('edh.update_deck_metadata', deck_id=deck['deck_id']) }}"
+                          method="POST"
+                          class="deck-metadata-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                        <!-- Status Selector -->
+                        <div class="form-group">
+                            <label for="deck_status" class="form-label">Status</label>
+                            <select name="deck_status" id="deck_status" class="form-select">
+                                <option value="active" {% if deck['deck_status'] == 'active' %}selected{% endif %}>Active</option>
+                                <option value="testing" {% if deck['deck_status'] == 'testing' %}selected{% endif %}>Testing</option>
+                                <option value="paused" {% if deck['deck_status'] == 'paused' %}selected{% endif %}>Paused</option>
+                                <option value="retired" {% if deck['deck_status'] == 'retired' %}selected{% endif %}>Retired</option>
+                            </select>
+                        </div>
+
+                        <!-- Description Field -->
+                        <div class="form-group">
+                            <label for="description" class="form-label">Description</label>
+                            <textarea name="description" 
+                                      id="description" 
+                                      class="form-textarea" 
+                                      rows="3"
+                                      placeholder="Strategy, notes, or any other deck info...">{{ deck['description'] or '' }}</textarea>
+                        </div>
+
+                        <!-- Update Last Played -->
+                        <div class="form-group checkbox-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" name="update_last_played" value="on">
+                                Mark as played now
+                            </label>
+                        </div>
+
+                        {% if deck['last_played'] %}
+                        <div class="last-played-info">
+                            <small>Last played: {{ deck['last_played']|default('Never') }}</small>
+                        </div>
+                        {% endif %}
+
+                        <button type="submit" class="vault-btn submit-metadata">
+                            Save Info
+                        </button>
+                    </form>
+                </div>
+            </div>
+            {% endif %}
+
+            <!-- Mana Curve (stays on Commander tab) -->
             <div class="vault-panel">
                 <div class="vault-panel-inner">
                     <h3 class="panel-heading">Mana Curve</h3>
@@ -676,6 +966,15 @@
                     </div>
                 </div>
             </div>
+
+            </div><!-- End Commander Tab -->
+
+            <!-- CHALLENGE TAB -->
+            {% if current_user.is_authenticated and current_user.role == 'admin' %}
+            <div id="challenge" class="tab-content">
+                {% include 'challenge_tab.html' %}
+            </div><!-- End Challenge Tab -->
+            {% endif %}
 
         </aside>
 
@@ -863,5 +1162,8 @@ document.addEventListener("DOMContentLoaded", () => {
         resizeTimer = setTimeout(balanceDeckColumns, 150);
     });
 });
-</script>   
+</script>
+
+<script src="{{ url_for('static', filename='js/deck-tabs.js') }}"></script>
+
 {% endblock %}

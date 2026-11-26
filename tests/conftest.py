@@ -43,6 +43,13 @@ def _prime_locations_table(db_path: Path) -> None:
             VALUES (1, 'Unsorted Box', 'Cards waiting to be filed')
             """
         )
+        # Prime location_id=5 for backward compatibility with DEFAULT_LOCATION_ID
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO locations (location_id, name, description)
+            VALUES (5, 'unsorted', 'Default import location (legacy)')
+            """
+        )
         conn.commit()
     finally:
         conn.close()
@@ -154,20 +161,45 @@ def clean_db(db):
         "sets",
         "users",
         "locations",
+        "copy_links",
+        "import_rows",
+        "import_batches",
     ]
 
     for table in tables:
-        db.execute(f"DELETE FROM {table}")
+        try:
+            db.execute(f"DELETE FROM {table}")
+        except sqlite3.OperationalError:
+            # Table doesn't exist in this test session schema
+            pass
 
     # Optional but helpful: reset autoincrement IDs between tests.
-    db.execute("DELETE FROM sqlite_sequence WHERE name IN ({})".format(
-        ",".join("?" for _ in tables)
-    ), tables)
+    # Only try to clear sequence entries for tables that exist
+    existing_tables = []
+    for table in tables:
+        try:
+            db.execute(f"SELECT 1 FROM sqlite_sequence WHERE name = ?", (table,))
+            existing_tables.append(table)
+        except sqlite3.OperationalError:
+            pass
+    
+    if existing_tables:
+        db.execute("DELETE FROM sqlite_sequence WHERE name IN ({})".format(
+            ",".join("?" for _ in existing_tables)
+        ), existing_tables)
 
     db.execute(
         """
         INSERT INTO locations (location_id, name, description)
         VALUES (1, 'Unsorted Box', 'Cards waiting to be filed')
+        """
+    )
+
+    # Ensure location_id=5 exists for backward compatibility with DEFAULT_LOCATION_ID
+    db.execute(
+        """
+        INSERT INTO locations (location_id, name, description)
+        VALUES (5, 'unsorted', 'Default import location (legacy)')
         """
     )
 
@@ -426,6 +458,36 @@ def seed_cards(clean_db, seed_locations):
         "niv_mizzet": "sf-niv-mizzet-grn-192",
         "jace": "sf-jace-war-54",
     }
+
+
+@pytest.fixture()
+def seed_edh_decks(clean_db, seed_cards):
+    """Create sample EDH decks for testing."""
+    # Get a card to use as commander
+    card = clean_db.execute(
+        "SELECT scryfall_id FROM card_printings LIMIT 1"
+    ).fetchone()
+    
+    if not card:
+        # If no cards, this fixture can't work - return empty list
+        return []
+    
+    commander_scryfall_id = card['scryfall_id']
+    
+    # Create some test decks
+    decks = []
+    for i in range(1, 4):
+        deck_name = f"Test Commander Deck {i}"
+        clean_db.execute('''
+            INSERT INTO edh_decks (deck_name, commander_scryfall_id, color_identity)
+            VALUES (?, ?, ?)
+        ''', (deck_name, commander_scryfall_id, f"C{i}"))
+        
+        decks.append(deck_name)
+    
+    clean_db.commit()
+    return decks
+
 
 
 @pytest.fixture()

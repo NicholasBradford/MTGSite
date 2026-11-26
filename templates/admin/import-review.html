@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block title %}Review Batch Import{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1>Review Batch Import</h1>
+    
+    <div class="alert alert-info">
+        <strong>Batch:</strong> #{{ batch.batch_id }}<br>
+        <strong>File:</strong> {{ batch.source_file_name }}<br>
+        <strong>Status:</strong> <span class="badge bg-primary">{{ batch.status }}</span><br>
+        <strong>Total Rows:</strong> {{ batch.row_count }}<br>
+        <strong>Imported:</strong> {{ batch.imported_count }} | <strong>Errors:</strong> {{ batch.error_count }}
+    </div>
+    
+    <div class="card">
+        <div class="card-header">
+            <h5>Batch Rows</h5>
+        </div>
+        <div class="card-body" style="max-height: 600px; overflow-y: auto;">
+            <table class="table table-striped table-sm">
+                <thead class="sticky-top bg-white">
+                    <tr>
+                        <th>Row</th>
+                        <th>Card Name</th>
+                        <th>Qty</th>
+                        <th>Finish</th>
+                        <th>Condition</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                    <tr>
+                        <td>{{ row.source_row_number }}</td>
+                        <td>{{ row.scryfall_id }}</td>
+                        <td>1</td>
+                        <td>{{ row.finish }}</td>
+                        <td>{{ row.condition }}</td>
+                        <td>
+                            {% if row.status == 'committed' %}
+                            <span class="badge bg-success">{{ row.status }}</span>
+                            {% elif row.status == 'ambiguous' %}
+                            <span class="badge bg-warning">{{ row.status }}</span>
+                            {% elif row.status == 'failed' %}
+                            <span class="badge bg-danger">{{ row.status }}</span>
+                            {% else %}
+                            <span class="badge bg-secondary">{{ row.status }}</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if row.status == 'ambiguous' %}
+                            <button class="btn btn-sm btn-warning" onclick="resolveRow({{ row.row_id }})">Resolve</button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <div class="mt-4">
+        <button class="btn btn-success btn-lg" id="commit-btn" onclick="commitBatch()">
+            <span id="commit-text">Commit Import</span>
+            <span id="commit-spinner" class="spinner-border spinner-border-sm ms-2" style="display: none;"></span>
+        </button>
+        <button class="btn btn-secondary btn-lg" onclick="history.back()">Back</button>
+    </div>
+</div>
+
+<script>
+function resolveRow(rowId) {
+    alert('Resolve functionality coming soon');
+}
+
+async function commitBatch() {
+    if (!confirm('Import these {{ batch.row_count }} rows into inventory?')) {
+        return;
+    }
+    
+    const commitBtn = document.getElementById('commit-btn');
+    const commitText = document.getElementById('commit-text');
+    const commitSpinner = document.getElementById('commit-spinner');
+    
+    commitBtn.disabled = true;
+    commitText.style.display = 'none';
+    commitSpinner.style.display = 'inline-block';
+    
+    try {
+        const response = await fetch('/admin/import/batch/{{ batch.batch_id }}/commit', {
+            method: 'POST'
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            alert(`Import successful! ${data.imported_count} copies added.`);
+            window.location.href = '/admin/import/batches';
+        } else {
+            alert('Error: ' + (data.error || 'Unknown error'));
+            commitBtn.disabled = false;
+            commitText.style.display = 'inline';
+            commitSpinner.style.display = 'none';
+        }
+    } catch (error) {
+        alert('Error: ' + error.message);
+        commitBtn.disabled = false;
+        commitText.style.display = 'inline';
+        commitSpinner.style.display = 'none';
+    }
+}
+</script>
+{% endblock %}

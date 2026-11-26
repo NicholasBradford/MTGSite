@@ -1,0 +1,269 @@
+/* =========================================================
+   Deck Metadata Editing Form Styling
+   =========================================================
+   
+   Integrates seamlessly with MTGSite design system.
+   Uses design tokens and follows component patterns.
+   ========================================================= */
+
+/* Container for the entire metadata panel */
+.edh-metadata-panel {
+	background-color: var(--site-surface-2);
+	border: var(--site-border-width) solid var(--site-border);
+	border-radius: var(--site-radius-md);
+	padding: var(--site-space-lg);
+	margin-bottom: var(--site-space-lg);
+}
+
+/* Form title */
+.edh-metadata-panel h3 {
+	color: var(--site-text-heading);
+	font-size: var(--site-font-size-lg);
+	margin-bottom: var(--site-space-md);
+	padding-bottom: var(--site-space-md);
+	border-bottom: 2px solid var(--site-accent-gold);
+	display: flex;
+	align-items: center;
+	gap: var(--site-space-md);
+}
+
+/* Form itself */
+.edh-metadata-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--site-space-lg);
+}
+
+/* Form group (label + input wrapper) */
+.metadata-form-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--site-space-xs);
+}
+
+.metadata-form-group label {
+	display: block;
+	color: var(--site-text-muted);
+	font-size: var(--site-font-size-sm);
+	font-weight: var(--site-font-weight-semi-bold);
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	margin-bottom: var(--site-space-xs);
+}
+
+/* Input and select base styling */
+.metadata-form-group input[type="text"],
+.metadata-form-group input[type="textarea"],
+.metadata-form-group select,
+.metadata-form-group textarea {
+	background-color: var(--site-surface-input);
+	border: var(--site-border-width) solid var(--site-border);
+	border-radius: var(--site-radius-sm);
+	color: var(--site-text);
+	padding: var(--site-space-md);
+	font-size: var(--site-font-size-md);
+	font-family: inherit;
+	box-sizing: border-box;
+	transition: all var(--site-transition-normal);
+}
+
+/* Focus states with gold accent */
+.metadata-form-group input[type="text"]:focus,
+.metadata-form-group textarea:focus,
+.metadata-form-group select:focus {
+	outline: none;
+	border-color: var(--site-accent-gold);
+	box-shadow: 0 0 0 2px rgba(255, 202, 40, 0.1);
+	background-color: var(--site-surface-3);
+}
+
+/* Select dropdown styling */
+.metadata-form-group select {
+	appearance: none;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23ffca28' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right var(--site-space-md) center;
+	padding-right: calc(var(--site-space-lg) * 1.5);
+	cursor: pointer;
+}
+
+.metadata-form-group select:hover {
+	border-color: var(--site-accent-gold-soft);
+	background-color: var(--site-surface);
+}
+
+/* Textarea specific */
+.metadata-form-group textarea {
+	min-height: 120px;
+	resize: vertical;
+	font-size: var(--site-font-size-md);
+}
+
+.metadata-form-group textarea::placeholder {
+	color: var(--site-text-disabled);
+}
+
+/* Checkbox wrapper for "last played" checkbox */
+.metadata-checkbox-group {
+	display: flex;
+	align-items: center;
+	gap: var(--site-space-md);
+	padding: var(--site-space-md);
+	background-color: var(--site-surface);
+	border-radius: var(--site-radius-sm);
+	border: var(--site-border-width) solid var(--site-border-soft);
+}
+
+.metadata-checkbox-group input[type="checkbox"] {
+	width: 20px;
+	height: 20px;
+	cursor: pointer;
+	accent-color: var(--site-accent-gold);
+}
+
+.metadata-checkbox-group label {
+	flex: 1;
+	margin-bottom: 0;
+	cursor: pointer;
+	color: var(--site-text);
+	font-weight: normal;
+	text-transform: none;
+	letter-spacing: normal;
+	font-size: var(--site-font-size-md);
+	text-transform: none;
+	letter-spacing: normal;
+	margin-bottom: 0;
+}
+
+/* Form buttons container */
+.metadata-form-actions {
+	display: flex;
+	gap: var(--site-space-md);
+	margin-top: var(--site-space-lg);
+	padding-top: var(--site-space-lg);
+	border-top: var(--site-border-width) solid var(--site-border);
+	justify-content: flex-start;
+}
+
+/* Button styling */
+.metadata-form-actions button,
+.metadata-form-actions input[type="submit"] {
+	padding: var(--site-space-md) var(--site-space-lg);
+	border-radius: var(--site-radius-sm);
+	font-size: var(--site-font-size-md);
+	font-weight: var(--site-font-weight-semi-bold);
+	border: none;
+	cursor: pointer;
+	transition: all var(--site-transition-normal);
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+}
+
+/* Submit button - primary action */
+.metadata-form-actions button[type="submit"],
+.metadata-form-actions input[type="submit"] {
+	background-color: var(--site-accent-gold);
+	color: var(--site-text-inverse);
+}
+
+.metadata-form-actions button[type="submit"]:hover,
+.metadata-form-actions input[type="submit"]:hover {
+	background-color: var(--site-accent-gold-strong);
+	box-shadow: 0 4px 12px rgba(255, 202, 40, 0.3);
+	transform: translateY(-1px);
+}
+
+.metadata-form-actions button[type="submit"]:active,
+.metadata-form-actions input[type="submit"]:active {
+	transform: translateY(0);
+}
+
+/* Reset/Cancel button - secondary action */
+.metadata-form-actions button[type="reset"] {
+	background-color: var(--site-surface-3);
+	color: var(--site-text);
+	border: var(--site-border-width) solid var(--site-border-strong);
+}
+
+.metadata-form-actions button[type="reset"]:hover {
+	background-color: var(--site-border-strong);
+	color: var(--site-text-heading);
+}
+
+/* Form helper text */
+.metadata-form-help {
+	font-size: var(--site-font-size-xs);
+	color: var(--site-text-faint);
+	margin-top: var(--site-space-xs);
+	font-style: italic;
+}
+
+/* Status-specific styling */
+.metadata-status-active {
+	border-left: 3px solid var(--site-accent-green);
+	padding-left: calc(var(--site-space-md) - 3px);
+}
+
+.metadata-status-inactive {
+	border-left: 3px solid var(--site-accent-red);
+	padding-left: calc(var(--site-space-md) - 3px);
+}
+
+.metadata-status-testing {
+	border-left: 3px solid var(--site-accent-amber);
+	padding-left: calc(var(--site-space-md) - 3px);
+}
+
+/* Error messages */
+.metadata-error {
+	background-color: rgba(220, 53, 69, 0.1);
+	border: var(--site-border-width) solid var(--site-accent-red);
+	border-radius: var(--site-radius-sm);
+	color: var(--site-accent-red-bright);
+	padding: var(--site-space-md);
+	margin-bottom: var(--site-space-md);
+	font-size: var(--site-font-size-sm);
+}
+
+/* Success messages */
+.metadata-success {
+	background-color: rgba(40, 167, 69, 0.1);
+	border: var(--site-border-width) solid var(--site-accent-green);
+	border-radius: var(--site-radius-sm);
+	color: var(--site-accent-green-bright);
+	padding: var(--site-space-md);
+	margin-bottom: var(--site-space-md);
+	font-size: var(--site-font-size-sm);
+}
+
+/* Disabled state */
+.metadata-form-group input:disabled,
+.metadata-form-group select:disabled,
+.metadata-form-group textarea:disabled {
+	background-color: var(--site-surface);
+	color: var(--site-text-disabled);
+	border-color: var(--site-border-soft);
+	cursor: not-allowed;
+	opacity: 0.6;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+	.edh-metadata-panel {
+		padding: var(--site-space-md);
+	}
+
+	.metadata-form-actions {
+		flex-direction: column;
+	}
+
+	.metadata-form-actions button,
+	.metadata-form-actions input[type="submit"] {
+		width: 100%;
+	}
+
+	.metadata-checkbox-group {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+}

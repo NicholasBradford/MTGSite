@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+
+{% block title %}Import Batch{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1>Import Batch - Upload CSV</h1>
+    
+    <div class="card">
+        <div class="card-body">
+            <form id="import-form" enctype="multipart/form-data">
+                {{ csrf_token() }}
+                
+                <div class="form-group mb-3">
+                    <label for="file" class="form-label">Select CSV File</label>
+                    <input type="file" class="form-control" id="file" name="file" accept=".csv" required>
+                    <small class="form-text text-muted">Supported formats: ManaBox, Deckbox</small>
+                </div>
+                
+                <div class="form-group mb-3">
+                    <label for="import_type" class="form-label">Import Format</label>
+                    <select class="form-control" id="import_type" name="import_type" required>
+                        <option value="manabox_csv">ManaBox CSV</option>
+                        <option value="deckbox_csv">Deckbox CSV</option>
+                    </select>
+                </div>
+                
+                <div class="form-group mb-3">
+                    <label for="location_id" class="form-label">Default Location</label>
+                    <select class="form-control" id="location_id" name="location_id" required>
+                        {% for loc in locations %}
+                        <option value="{{ loc.location_id }}" {% if loc.location_id == 5 %}selected{% endif %}>
+                            {{ loc.name }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                
+                <button type="submit" class="btn btn-primary" id="submit-btn">
+                    <span id="submit-text">Upload & Preview</span>
+                    <span id="submit-spinner" class="spinner-border spinner-border-sm ms-2" style="display: none;"></span>
+                </button>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Preview Section -->
+    <div id="preview-section" style="display: none;" class="mt-4">
+        <h2>Preview</h2>
+        
+        <div class="alert alert-info">
+            <strong>Batch ID:</strong> <span id="batch-id"></span><br>
+            <strong>Rows:</strong> <span id="row-count"></span>
+        </div>
+        
+        <table class="table table-striped table-sm">
+            <thead>
+                <tr>
+                    <th>Row</th>
+                    <th>Card Name</th>
+                    <th>Set</th>
+                    <th>Qty</th>
+                    <th>Finish</th>
+                    <th>Condition</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody id="preview-rows">
+            </tbody>
+        </table>
+        
+        <div class="mt-3">
+            <a href="#" id="review-btn" class="btn btn-primary">Review & Commit</a>
+            <button class="btn btn-secondary" onclick="location.reload()">Start Over</button>
+        </div>
+    </div>
+</div>
+
+<style>
+#submit-spinner {
+    display: inline-block;
+}
+</style>
+
+<script>
+document.getElementById('import-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const fileInput = document.getElementById('file');
+    const importType = document.getElementById('import_type').value;
+    const locationId = document.getElementById('location_id').value;
+    const submitBtn = document.getElementById('submit-btn');
+    const submitText = document.getElementById('submit-text');
+    const submitSpinner = document.getElementById('submit-spinner');
+    
+    if (!fileInput.files[0]) {
+        alert('Please select a file');
+        return;
+    }
+    
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    formData.append('import_type', importType);
+    formData.append('location_id', locationId);
+    
+    submitBtn.disabled = true;
+    submitText.style.display = 'none';
+    submitSpinner.style.display = 'inline-block';
+    
+    try {
+        const response = await fetch('/admin/import/batch', {
+            method: 'POST',
+            body: formData
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok) {
+            alert('Error: ' + (data.error || 'Unknown error'));
+            submitBtn.disabled = false;
+            submitText.style.display = 'inline';
+            submitSpinner.style.display = 'none';
+            return;
+        }
+        
+        // Show preview
+        document.getElementById('batch-id').textContent = data.batch_id;
+        document.getElementById('row-count').textContent = data.row_count;
+        
+        const tbody = document.getElementById('preview-rows');
+        tbody.innerHTML = '';
+        
+        data.preview.forEach((row, idx) => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${row.row_number}</td>
+                <td>${row.card_name}</td>
+                <td>${row.scryfall_id.substring(0, 8)}</td>
+                <td>${row.quantity}</td>
+                <td>${row.finish}</td>
+                <td>${row.condition}</td>
+                <td><span class="badge bg-success">Valid</span></td>
+            `;
+            tbody.appendChild(tr);
+        });
+        
+        document.getElementById('preview-section').style.display = 'block';
+        document.getElementById('review-btn').href = `/admin/import/batch/${data.batch_id}/review`;
+        
+    } catch (error) {
+        alert('Error: ' + error.message);
+        submitBtn.disabled = false;
+        submitText.style.display = 'inline';
+        submitSpinner.style.display = 'none';
+    }
+});
+</script>
+{% endblock %}

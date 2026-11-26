@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+
+{% block title %}32 Deck Challenge{% endblock %}
+
+{% block style %}
+{{ super() }}
+    .challenge-page {
+        max-width: 1250px;
+        margin: 0 auto;
+        padding: 28px 20px 50px;
+    }
+
+    .challenge-hero {
+        position: relative;
+        margin-bottom: 28px;
+        padding: 28px 32px;
+        border: 1px solid rgba(255, 202, 40, 0.22);
+        border-radius: 18px;
+        background:
+            radial-gradient(circle at top left, rgba(255, 202, 40, 0.16), transparent 34%),
+            linear-gradient(135deg, rgba(36, 28, 12, 0.95), rgba(15, 15, 18, 0.98));
+        box-shadow: 0 10px 35px rgba(0, 0, 0, 0.35);
+        overflow: hidden;
+    }
+
+    .challenge-hero::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+            120deg,
+            transparent,
+            rgba(255, 255, 255, 0.035),
+            transparent
+        );
+        pointer-events: none;
+    }
+
+    .challenge-kicker {
+        margin: 0 0 6px;
+        color: #ffca28;
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+    }
+
+    .challenge-title {
+        margin: 0;
+        color: #f4f1e8;
+        font-size: clamp(2rem, 4vw, 3.25rem);
+        line-height: 1;
+        letter-spacing: -0.04em;
+    }
+
+    .challenge-subtitle {
+        max-width: 620px;
+        margin: 12px 0 0;
+        color: #c8c1ad;
+        font-size: 1rem;
+        line-height: 1.55;
+    }
+
+    .challenge-status {
+        display: flex;
+        gap: 24px;
+        margin-top: 20px;
+        flex-wrap: wrap;
+    }
+
+    .challenge-stat {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .challenge-stat-value {
+        font-size: 1.8rem;
+        font-weight: 800;
+        color: #ffca28;
+        letter-spacing: -0.02em;
+    }
+
+    .challenge-stat-label {
+        font-size: 0.85rem;
+        color: #c8c1ad;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        font-weight: 700;
+    }
+
+    .challenge-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+        gap: 20px;
+        margin-top: 28px;
+    }
+
+    .challenge-slot-card {
+        position: relative;
+        display: block;
+        padding: 16px;
+        border: 1px solid rgba(255, 202, 40, 0.12);
+        border-radius: 16px;
+        background:
+            linear-gradient(180deg, rgba(38, 38, 42, 0.96), rgba(17, 17, 20, 0.98));
+        box-shadow:
+            0 12px 24px rgba(0, 0, 0, 0.38),
+            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+        color: inherit;
+        text-decoration: none;
+        transition:
+            transform 0.2s ease,
+            border-color 0.2s ease,
+            box-shadow 0.2s ease;
+        overflow: hidden;
+    }
+
+    .challenge-slot-card::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background: radial-gradient(circle at top, rgba(255, 202, 40, 0.12), transparent 48%);
+        opacity: 0;
+        transition: opacity 0.2s ease;
+        pointer-events: none;
+    }
+
+    .challenge-slot-card:hover {
+        transform: translateY(-3px);
+        border-color: rgba(255, 202, 40, 0.65);
+        box-shadow:
+            0 18px 34px rgba(0, 0, 0, 0.52),
+            0 0 24px rgba(255, 202, 40, 0.12);
+    }
+
+    .challenge-slot-card:hover::before {
+        opacity: 1;
+    }
+
+    .slot-number {
+        display: inline-block;
+        width: 36px;
+        height: 36px;
+        line-height: 36px;
+        text-align: center;
+        border-radius: 8px;
+        background: rgba(255, 202, 40, 0.15);
+        border: 1px solid rgba(255, 202, 40, 0.3);
+        color: #ffca28;
+        font-weight: 800;
+        font-size: 1rem;
+        margin-bottom: 12px;
+    }
+
+    .slot-deck-name {
+        display: block;
+        color: #f3efe3;
+        font-size: 1.1rem;
+        font-weight: 800;
+        margin-bottom: 8px;
+        letter-spacing: -0.01em;
+    }
+
+    .slot-colors {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 6px;
+        background: rgba(255, 202, 40, 0.1);
+        border: 1px solid rgba(255, 202, 40, 0.2);
+        color: #ffca28;
+        font-size: 0.8rem;
+        font-weight: 700;
+        margin-bottom: 12px;
+    }
+
+    .slot-status {
+        font-size: 0.85rem;
+        color: #bdb5a3;
+        margin-bottom: 8px;
+    }
+
+    .slot-record {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(255, 202, 40, 0.1);
+    }
+
+    .slot-winrate {
+        font-size: 1.3rem;
+        font-weight: 800;
+        color: #28d8ff;
+    }
+
+    .slot-record-label {
+        font-size: 0.75rem;
+        color: #c8c1ad;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+    }
+
+    .empty-challenge-message {
+        max-width: 560px;
+        margin: 30px auto 0;
+        text-align: center;
+        padding: 42px;
+        border: 1px solid rgba(255, 202, 40, 0.18);
+        border-radius: 18px;
+        background:
+            radial-gradient(circle at top, rgba(255, 202, 40, 0.12), transparent 45%),
+            rgba(22, 22, 25, 0.96);
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    .empty-challenge-message h3 {
+        color: #bbb;
+        margin-bottom: 12px;
+    }
+
+    .empty-challenge-message p {
+        color: #999;
+        margin-bottom: 20px;
+    }
+
+    @media (max-width: 600px) {
+        .challenge-page {
+            padding: 20px 14px 40px;
+        }
+
+        .challenge-hero {
+            padding: 22px 20px;
+        }
+
+        .challenge-grid {
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 16px;
+        }
+    }
+{% endblock style %}
+
+{% block content %}
+<div class="challenge-page">
+
+    <section class="challenge-hero">
+        <p class="challenge-kicker">32 Deck Challenge</p>
+        <h1 class="challenge-title">Challenge Tracker</h1>
+        <p class="challenge-subtitle">
+            Monitor your 32-deck challenge progress, track win rates, and manage slot assignments.
+        </p>
+        <div class="challenge-status">
+            <div class="challenge-stat">
+                <div class="challenge-stat-value">{{ dashboard.slots_filled or 0 }}/32</div>
+                <div class="challenge-stat-label">Slots Filled</div>
+            </div>
+            <div class="challenge-stat">
+                <div class="challenge-stat-value">{{ dashboard.total_games or 0 }}</div>
+                <div class="challenge-stat-label">Total Games</div>
+            </div>
+            <div class="challenge-stat">
+                <div class="challenge-stat-value">{{ dashboard.average_winrate or 0|round(1) }}%</div>
+                <div class="challenge-stat-label">Avg Win Rate</div>
+            </div>
+        </div>
+    </section>
+
+    {% if dashboard.decks and dashboard.decks|length > 0 %}
+    <div class="challenge-grid">
+        {% for deck in dashboard.decks %}
+        <a href="{{ url_for('edh.challenge_slot_detail', slot_id=deck.challenge_slot_id) }}" class="challenge-slot-card">
+            <div class="slot-number">{{ loop.index }}</div>
+            <div class="slot-deck-name">{{ deck.deck_name or 'Unassigned' }}</div>
+            {% if deck.color_identity %}
+            <div class="slot-colors">{{ deck.color_identity }}</div>
+            {% endif %}
+            <div class="slot-status">{{ deck.lifecycle or 'Unassigned' }}</div>
+            {% if deck.game_count and deck.game_count > 0 %}
+            <div class="slot-record">
+                <div>
+                    <div class="slot-record-label">Record</div>
+                    <div style="color: #c8c1ad; font-size: 0.95rem; font-weight: 700;">
+                        {{ deck.wins or 0 }}-{{ deck.losses or 0 }}-{{ deck.draws or 0 }}
+                    </div>
+                </div>
+                <div>
+                    <div class="slot-record-label">Win Rate</div>
+                    <div class="slot-winrate">{{ ((deck.wins or 0) * 100 / deck.game_count) | round(1) }}%</div>
+                </div>
+            </div>
+            {% endif %}
+        </a>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-challenge-message">
+        <h3>No challenge data yet</h3>
+        <p>Import challenge data or assign decks to slots to get started.</p>
+        {% if current_user.is_authenticated and current_user.role == 'admin' %}
+        <a href="{{ url_for('edh.challenge_import') }}" class="vault-btn" style="border-color: rgba(255, 202, 40, 0.45); color: #ffca28; display: inline-block;">
+            Import Challenge Data
+        </a>
+        {% endif %}
+    </div>
+    {% endif %}
+
+</div>
+{% endblock %}

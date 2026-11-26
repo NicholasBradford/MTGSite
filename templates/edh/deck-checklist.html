@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block title %}{{ checklist.deck_info.deck_name }} - Checklist{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1>{{ checklist.deck_info.deck_name }}</h1>
+    <p class="text-muted">{{ checklist.deck_info.edh_color }}</p>
+    
+    <div class="alert alert-info">
+        <strong>Summary:</strong> 
+        {{ checklist.summary.linked }}/{{ checklist.summary.total }} cards linked
+        {% if checklist.summary.missing > 0 %}
+        | <span class="text-danger">{{ checklist.summary.missing }} missing</span>
+        {% endif %}
+    </div>
+    
+    <div class="mb-3">
+        <form method="POST" action="{{ url_for('edh.auto_match_copies', deck_id=checklist.deck_info.deck_id) }}">
+            <button type="submit" class="btn btn-primary">Auto-Match Copies</button>
+        </form>
+    </div>
+    
+    {% for group_name, cards in checklist.groups.items() %}
+    <div class="card mb-4">
+        <div class="card-header">
+            <h5>{{ group_name }} ({{ cards|length }})</h5>
+        </div>
+        <div class="card-body">
+            <table class="table table-sm">
+                <thead>
+                    <tr>
+                        <th>Card Name</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for card in cards %}
+                    <tr>
+                        <td>{{ card.card_name }}</td>
+                        <td>
+                            {% if card.linked > 0 %}
+                            <span class="badge bg-success">Linked</span>
+                            {% else %}
+                            <span class="badge bg-danger">Missing</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if card.linked > 0 %}
+                            {% for link in card.links %}
+                            <form method="POST" action="{{ url_for('edh.unlink_copy_from_deck', deck_id=checklist.deck_info.deck_id, link_id=link.copy_link_id) }}" style="display:inline;">
+                                <button type="submit" class="btn btn-sm btn-warning">Unlink Copy</button>
+                            </form>
+                            {% endfor %}
+                            {% else %}
+                            <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#selectCopyModal" data-scryfall="{{ card.scryfall_id }}">Link Copy</button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<!-- Modal for selecting copies -->
+<div class="modal fade" id="selectCopyModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Select Copy to Link</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="copiesListBody">
+                Loading...
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.getElementById('selectCopyModal').addEventListener('show.bs.modal', function(e) {
+    const button = e.relatedTarget;
+    const scryfall_id = button.dataset.scryfall;
+    
+    // Fetch available copies for this card
+    fetch(`/api/card/${scryfall_id}/copies`)
+        .then(r => r.json())
+        .then(data => {
+            let html = '<ul class="list-group">';
+            if (data.copies.length === 0) {
+                html += '<li class="list-group-item">No unlinked copies available</li>';
+            } else {
+                data.copies.forEach(copy => {
+                    html += `<li class="list-group-item">
+                        <div>${copy.location_name} - ${copy.finish} - ${copy.condition}</div>
+                        <form method="POST" action="{{ url_for('edh.link_copy_to_deck', deck_id=deck_id) }}" style="display:inline;">
+                            <input type="hidden" name="inventory_copy_id" value="${copy.instance_id}">
+                            <input type="hidden" name="scryfall_id" value="${scryfall_id}">
+                            <button type="submit" class="btn btn-sm btn-success">Link This Copy</button>
+                        </form>
+                    </li>`;
+                });
+            }
+            html += '</ul>';
+            document.getElementById('copiesListBody').innerHTML = html;
+        });
+});
+</script>
+{% endblock %}

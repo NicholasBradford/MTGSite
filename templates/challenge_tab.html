@@ -1,0 +1,53 @@
+{# Challenge Tab Content - Included in edh_detail.html #}
+{# This is designed to replace the empty <div id="challenge" class="tab-content"> section #}
+
+<!-- Deck Metadata Editor - Challenge Tab -->
+<div class="vault-panel">
+    <div class="vault-panel-inner">
+        <h3 class="panel-heading">Deck Challenge Info</h3>
+
+        <form action="{{ url_for('edh.update_deck_metadata', deck_id=deck['deck_id']) }}"
+              method="POST"
+              class="challenge-metadata-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <!-- Status Selector -->
+            <div class="form-group">
+                <label for="deck_status" class="form-label">Challenge Status</label>
+                <select name="deck_status" id="deck_status" class="form-select">
+                    <option value="active" {% if deck['deck_status'] == 'active' %}selected{% endif %}>Active</option>
+                    <option value="testing" {% if deck['deck_status'] == 'testing' %}selected{% endif %}>Testing</option>
+                    <option value="paused" {% if deck['deck_status'] == 'paused' %}selected{% endif %}>Paused</option>
+                    <option value="retired" {% if deck['deck_status'] == 'retired' %}selected{% endif %}>Retired</option>
+                </select>
+            </div>
+
+            <!-- Description Field -->
+            <div class="form-group">
+                <label for="description" class="form-label">Challenge Notes</label>
+                <textarea name="description" 
+                          id="description" 
+                          class="form-textarea" 
+                          placeholder="Strategy, wins, losses, interesting plays, notes for next session...">{{ deck['description'] or '' }}</textarea>
+            </div>
+
+            <!-- Update Last Played -->
+            <div class="form-group checkbox-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" name="update_last_played" value="on">
+                    Mark as played now
+                </label>
+            </div>
+
+            {% if deck['last_played'] %}
+            <div class="last-played-info">
+                <small>Last played: {{ deck['last_played']|default('Never') }}</small>
+            </div>
+            {% endif %}
+
+            <button type="submit" class="vault-btn submit-metadata">
+                Save Challenge Info
+            </button>
+        </form>
+    </div>
+</div>

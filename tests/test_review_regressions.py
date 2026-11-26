@@ -209,12 +209,12 @@ def test_bulk_invalid_row_does_not_discard_valid_rows(client, clean_db, monkeypa
 
 
 def test_imported_copies_use_valid_default_location(client, clean_db):
-    from services.card_fetcher import CardImporter, ImportedCard, InventoryImportRequest
+    from services.card_fetcher import CardImporter, ImportedCard, InventoryImportRequest, DEFAULT_LOCATION_ID
     from db.db_manager import CardDB
     manager = CardDB()
     try:
         CardImporter(manager).import_owned_card(ImportedCard(oracle_id='new-oracle', scryfall_id='new-card', name='New card'), InventoryImportRequest('dom', '1', quantity=2))
-        assert manager.cursor.execute('SELECT COUNT(*) FROM inventory WHERE location_id = 1').fetchone()[0] == 2
+        assert manager.cursor.execute('SELECT COUNT(*) FROM inventory WHERE location_id = ?', (DEFAULT_LOCATION_ID,)).fetchone()[0] == 2
         assert manager.cursor.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         manager.close()

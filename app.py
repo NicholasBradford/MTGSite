@@ -18,6 +18,7 @@ from routes.card_sorting import sorter_bp
 from routes.edh import edh_bp
 from routes.collection import collection_bp
 from routes.markets import markets_bp
+from routes.import_batch import import_bp
 
 # Import your database manager to load users
 from db.db_manager import CardDB, get_db, close_db
@@ -47,6 +48,20 @@ startup_db = CardDB()
 try:
     startup_db.create_tables()
     startup_db.commit()
+    
+    # Run any pending migrations
+    migration_result = startup_db.run_pending_migrations(dry_run=False, verbose=True)
+    if migration_result.get("errors"):
+        logger.warning(f"Migration errors occurred: {migration_result['errors']}")
+    
+    # Verify migration success
+    verification = startup_db.verify_migrations(verbose=False)
+    if not verification.get("passed"):
+        logger.warning(f"Migration verification failed: {verification}")
+    
+    # Initialize locations (including Intake location if added by migration)
+    startup_db.initialize_locations()
+    
 finally:
     startup_db.close()
 
@@ -108,6 +123,7 @@ app.register_blueprint(sorter_bp)
 app.register_blueprint(edh_bp)
 app.register_blueprint(collection_bp)
 app.register_blueprint(markets_bp)
+app.register_blueprint(import_bp)
 
 
 # Error handlers

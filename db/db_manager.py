@@ -1,8 +1,10 @@
 import sqlite3, os, random, traceback
 import csv
+import hashlib
 from datetime import datetime
 from flask import g
 from dotenv import load_dotenv
+from .migrations import run_migrations, verify_migration, reconcile_data
 
 load_dotenv()
 
@@ -552,12 +554,205 @@ class CardDB:
         self.commit()
         
     def initialize_locations(self):
-    # Add a default location so cards have a place to live
+        """Initialize default locations for the application.
+        
+        Creates:
+        - location_id=1: 'Unsorted Box' (original default)
+        - location_id=5: 'unsorted' (legacy default import location)
+        - Intake location: For new imports (if migration has run)
+        """
         self.cursor.execute('''
             INSERT OR IGNORE INTO locations (location_id, name, description)
             VALUES (1, 'Unsorted Box', 'Cards waiting to be filed')
         ''')
+        
+        # Legacy location for backward compatibility with DEFAULT_LOCATION_ID = 5
+        self.cursor.execute('''
+            INSERT OR IGNORE INTO locations (location_id, name, description)
+            VALUES (5, 'unsorted', 'Default import location (legacy)')
+        ''')
+        
+        # Add Intake location if migration columns exist
+        try:
+            self.cursor.execute('''
+                INSERT OR IGNORE INTO locations (name, description, is_intake, is_scanned)
+                VALUES ('Intake', 'New cards awaiting filing', 1, 0)
+            ''')
+        except sqlite3.OperationalError:
+            # Columns don't exist yet (pre-migration); skip Intake setup
+            pass
+        
         self.conn.commit()
+    
+    def run_pending_migrations(self, dry_run=False, verbose=False):
+        """Run any pending schema migrations.
+        
+        Args:
+            dry_run: If True, preview without applying
+            verbose: If True, print progress
+        
+        Returns:
+            dict: {applied: list, skipped: list, errors: list}
+        """
+        return run_migrations(self.conn, dry_run=dry_run, verbose=verbose)
+    
+    def verify_migrations(self, verbose=False):
+        """Verify all required tables and columns exist.
+        
+        Returns:
+            dict: {passed: bool, checks: dict}
+        """
+        return verify_migration(self.conn, verbose=verbose)
+    
+    def reconcile_migration(self, verbose=False):
+        """Check data integrity after migration.
+        
+        Returns:
+            dict: {passed: bool, reconciliation_report: list}
+        """
+        return reconcile_data(self.conn, verbose=verbose)
+    
+    def create_import_batch(self, file_content, file_name, destination_location_id, import_type):
+        """Create a new import batch with fingerprint for duplicate detection.
+        
+        Args:
+            file_content: bytes or str content of the file
+            file_name: str name of the file
+            destination_location_id: int location where copies will be added
+            import_type: str one of 'manabox_csv', 'deckbox_csv', 'tcgplayer_scan', 'manual_add', 'tracker_import'
+        
+        Returns:
+            tuple: (batch_id, fingerprint) or (None, None) if duplicate
+        """
+        if isinstance(file_content, str):
+            file_content = file_content.encode()
+        
+        fingerprint = hashlib.sha256(file_content).hexdigest()
+        
+        # Check if batch with this fingerprint already exists (committed or in-progress)
+        existing = self.cursor.execute(
+            "SELECT batch_id FROM import_batches WHERE fingerprint = ? AND status IN ('committed', 'in_progress')",
+            (fingerprint,)
+        ).fetchone()
+        
+        if existing:
+            return None, fingerprint  # Duplicate detected
+        
+        # Create new batch
+        self.cursor.execute('''
+            INSERT INTO import_batches (fingerprint, source_file_name, destination_location_id, import_type, status)
+            VALUES (?, ?, ?, ?, 'in_progress')
+        ''', (fingerprint, file_name, destination_location_id, import_type))
+        
+        batch_id = self.cursor.lastrowid
+        self.commit()
+        
+        return batch_id, fingerprint
+    
+    def add_import_row(self, batch_id, row_number, scryfall_id, quantity, finish, condition, language='en'):
+        """Add a row to an in-progress import batch.
+        
+        Args:
+            batch_id: int batch ID
+            row_number: int row number in source file
+            scryfall_id: str Scryfall ID of the card
+            quantity: int number of copies
+            finish: str 'nonfoil', 'foil', 'etched', etc.
+            condition: str 'nm', 'lp', 'mp', 'hp', 'dmg', or None
+            language: str language code, default 'en'
+        
+        Returns:
+            int: row_id
+        """
+        self.cursor.execute('''
+            INSERT INTO import_rows (batch_id, source_row_number, scryfall_id, quantity, finish, condition, language, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'committed')
+        ''', (batch_id, row_number, scryfall_id, quantity, finish, condition, language))
+        
+        row_id = self.cursor.lastrowid
+        return row_id
+    
+    def commit_import_batch(self, batch_id, row_count=None, error_count=0):
+        """Mark an import batch as committed.
+        
+        Args:
+            batch_id: int batch ID
+            row_count: int total rows in batch (if known)
+            error_count: int number of rows with errors
+        """
+        self.cursor.execute('''
+            UPDATE import_batches
+            SET status = 'committed', completed_at = CURRENT_TIMESTAMP,
+                row_count = ?, error_count = ?, imported_count = ? - ?
+            WHERE batch_id = ?
+        ''', (row_count or 0, error_count, row_count or 0, error_count, batch_id))
+        
+        self.commit()
+    
+    def link_copy_to_deck(self, inventory_copy_id, edh_deck_id, edh_deck_card_scryfall_id, source='manual_link'):
+        """Link a physical copy to a deck entry.
+        
+        Args:
+            inventory_copy_id: int instance_id from inventory
+            edh_deck_id: int deck_id from edh_decks
+            edh_deck_card_scryfall_id: str scryfall_id of the card in the deck
+            source: str 'manual_link', 'auto_match', or 'import'
+        
+        Returns:
+            int: copy_link_id or None if already linked
+        """
+        # Check if already linked
+        existing = self.cursor.execute(
+            "SELECT copy_link_id FROM copy_links WHERE inventory_copy_id = ? AND edh_deck_id = ?",
+            (inventory_copy_id, edh_deck_id)
+        ).fetchone()
+        
+        if existing:
+            return None  # Already linked
+        
+        try:
+            self.cursor.execute('''
+                INSERT INTO copy_links (inventory_copy_id, edh_deck_id, edh_deck_card_scryfall_id, source)
+                VALUES (?, ?, ?, ?)
+            ''', (inventory_copy_id, edh_deck_id, edh_deck_card_scryfall_id, source))
+            
+            link_id = self.cursor.lastrowid
+            self.commit()
+            return link_id
+        
+        except sqlite3.IntegrityError:
+            # Copy already linked to another deck
+            return None
+    
+    def get_owned_copies_for_deck_entry(self, edh_deck_id, card_scryfall_id):
+        """Get all owned copies that can satisfy a deck entry.
+        
+        Args:
+            edh_deck_id: int deck_id
+            card_scryfall_id: str Scryfall ID of the card
+        
+        Returns:
+            list of dicts: [{instance_id, finish, condition, location_name, is_linked, ...}, ...]
+        """
+        query = '''
+            SELECT
+                i.instance_id,
+                i.scryfall_id,
+                i.finish,
+                i.condition,
+                i.location_id,
+                l.name as location_name,
+                CASE WHEN cl.copy_link_id IS NOT NULL THEN 1 ELSE 0 END as is_linked,
+                cl.copy_link_id
+            FROM inventory i
+            LEFT JOIN locations l ON i.location_id = l.location_id
+            LEFT JOIN copy_links cl ON i.instance_id = cl.inventory_copy_id AND cl.edh_deck_id = ?
+            WHERE i.scryfall_id = ? AND COALESCE(i.is_missing, 0) = 0
+            ORDER BY is_linked DESC, i.finish, i.condition, i.location_id
+        '''
+        
+        rows = self.conn.execute(query, (edh_deck_id, card_scryfall_id)).fetchall()
+        return [dict(row) for row in rows]
         
     def commit(self):
         self.conn.commit()

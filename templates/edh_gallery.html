@@ -2,6 +2,7 @@
 {% block title %}Commander Deck Gallery{% endblock %}
 
 {% block style %}
+<style>
 {{ super() }}
     .edh-gallery-page {
         max-width: 1250px;
@@ -190,6 +191,45 @@
         margin-top: 10px;
     }
 
+    .edh-tabs {
+        display: flex;
+        gap: 2px;
+        margin-bottom: 28px;
+        border-bottom: 1px solid rgba(255, 202, 40, 0.1);
+    }
+
+    .edh-tab {
+        padding: 12px 24px;
+        border: none;
+        background: transparent;
+        color: #c8c1ad;
+        font-size: 0.95rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        border-bottom: 2px solid transparent;
+        margin-bottom: -1px;
+    }
+
+    .edh-tab:hover {
+        color: #ffca28;
+    }
+
+    .edh-tab.active {
+        color: #ffca28;
+        border-bottom-color: #ffca28;
+    }
+
+    .tab-content {
+        display: none;
+    }
+
+    .tab-content.active {
+        display: block;
+    }
+
     @media (max-width: 600px) {
         .edh-gallery-page {
             padding: 20px 14px 40px;
@@ -203,9 +243,21 @@
             grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
             gap: 18px;
         }
-    }
 
+        .edh-tabs {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .edh-tab {
+            padding: 10px 16px;
+            font-size: 0.85rem;
+        }
+    }
+}
+</style>
 {% endblock style %}
+
 
 {% block content %}
 <div class="edh-gallery-page">
@@ -218,36 +270,67 @@
         </p>
     </section>
 
-    {% if decks %}
-    <div class="deck-gallery-grid">
-        {% for deck in decks %}
-        <div class="deck-card-shell">
-            <a class="admin-card collection-card deck-gallery-card"
-               href="{{ url_for('edh.edh_view', deck_name=deck.deck_name) }}">
+    <!-- Tab Navigation -->
+    <div class="edh-tabs">
+        <button class="edh-tab active" onclick="switchTab(event, 'decks-tab')">Your Decks</button>
+        <button class="edh-tab" onclick="switchTab(event, 'challenge-tab')">32 Deck Challenge</button>
+    </div>
 
-                <div class="image_wrapper">
-                    <img src="{{ url_for('serve_card_image', filename=deck.image_url) }}"
-                         alt="{{ deck.commander_name }}"
-                         class="card_img deck-card-image"
-                         loading="lazy">
-                </div>
+    <!-- Decks Tab -->
+    <div id="decks-tab" class="tab-content active">
+        {% if decks %}
+        <div class="deck-gallery-grid">
+            {% for deck in decks %}
+            <div class="deck-card-shell">
+                <a class="admin-card collection-card deck-gallery-card"
+                   href="{{ url_for('edh.edh_view', deck_name=deck.deck_name) }}">
 
-                <div class="card_label">
-                    <strong class="deck-name">{{ deck.deck_name }}</strong>
-                    <span class="commander-name">{{ deck.commander_name }}</span>
-                </div>
+                    <div class="image_wrapper">
+                        <img src="{{ url_for('serve_card_image', filename=deck.image_url) }}"
+                             alt="{{ deck.commander_name }}"
+                             class="card_img deck-card-image"
+                             loading="lazy">
+                    </div>
 
-            </a>
+                    <div class="card_label">
+                        <strong class="deck-name">{{ deck.deck_name }}</strong>
+                        <span class="commander-name">{{ deck.commander_name }}</span>
+                    </div>
+
+                </a>
+            </div>
+            {% endfor %}
         </div>
-        {% endfor %}
+        {% else %}
+        <div class="admin-card empty-gallery-message">
+            <h3 class="text-muted">No decks found.</h3>
+            <p>Head over to the import page to add your first EDH deck.</p>
+            <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Import Deck</a>
+        </div>
+        {% endif %}
     </div>
-    {% else %}
-    <div class="admin-card empty-gallery-message">
-        <h3 class="text-muted">No decks found.</h3>
-        <p>Head over to the import page to add your first EDH deck.</p>
-        <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Import Deck</a>
+
+    <!-- Challenge Tab -->
+    <div id="challenge-tab" class="tab-content">
+        {% include 'edh/_challenge_section.html' %}
     </div>
-    {% endif %}
 
 </div>
-{% endblock %} 
+
+<script>
+function switchTab(event, tabId) {
+    // Hide all tabs
+    const contents = document.querySelectorAll('.tab-content');
+    contents.forEach(content => content.classList.remove('active'));
+    
+    // Remove active class from all tabs
+    const tabs = document.querySelectorAll('.edh-tab');
+    tabs.forEach(tab => tab.classList.remove('active'));
+    
+    // Show selected tab
+    document.getElementById(tabId).classList.add('active');
+    event.target.classList.add('active');
+}
+</script>
+
+{% endblock content %}

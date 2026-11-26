@@ -68,8 +68,16 @@
                             </div>
                         </li>
 
-                        <li class="site-nav__item">
-                            <a href="/admin/dashboard" class="site-nav__link">Admin Dashboard</a>
+                        <li class="site-nav__item site-dropdown">
+                            <a href="javascript:void(0)" class="site-nav__link site-dropdown__trigger">Admin</a>
+
+                            <div class="site-dropdown__content">
+                                <a href="/admin/dashboard">Dashboard</a>
+                                <a href="/admin/import/batch">Import Collection</a>
+                                {% if feature_enabled("edh_decks") %}
+                                    <a href="/admin/challenge-import">Import Challenge</a>
+                                {% endif %}
+                            </div>
                         </li>
                     {% else %}
                         <li class="site-nav__item site-dropdown">
