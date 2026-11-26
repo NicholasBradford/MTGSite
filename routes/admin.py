@@ -716,6 +716,7 @@ def wishlist_add():
 @admin_required
 def delete_wish(wish_id):
     manager = get_db()
+    return_to = request.form.get('return_to')
     try:
        
         manager.cursor.execute("DELETE FROM wishlist WHERE wish_id = ?", (wish_id,))
@@ -726,5 +727,9 @@ def delete_wish(wish_id):
         print(f"Error deleting card or cleaning up set: {e}")
     finally:
         manager.close()
-    
+
+    # Only allow known local destinations; forms elsewhere keep the legacy
+    # admin wishlist destination when no return target is supplied.
+    if return_to == url_for('trade_binder.wishlist'):
+        return redirect(return_to)
     return redirect(url_for('.wishlist_add'))

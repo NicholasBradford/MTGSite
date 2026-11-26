@@ -1,4 +1,5 @@
 import sqlite3, os, re, time, requests, tempfile
+from itertools import combinations
 from flask import Blueprint, render_template, request, abort, redirect, url_for, flash
 from flask_login import login_required, current_user
 from services.feature_flags import require_feature
@@ -9,6 +10,35 @@ from ScryfallFetcher import ScryfallFetcher
 
 # Initialize Blueprint
 edh_bp = Blueprint('edh', __name__, template_folder='templates')
+
+CHALLENGE_COLOR_ORDER = 'WUBRG'
+CHALLENGE_IDENTITY_NAMES = {
+    'W': 'White', 'U': 'Blue', 'B': 'Black', 'R': 'Red', 'G': 'Green',
+    'WU': 'Azorius', 'WB': 'Orzhov', 'WR': 'Boros', 'WG': 'Selesnya',
+    'UB': 'Dimir', 'UR': 'Izzet', 'UG': 'Simic',
+    'BR': 'Rakdos', 'BG': 'Golgari', 'RG': 'Gruul',
+    'WUB': 'Esper', 'WUR': 'Jeskai', 'WUG': 'Bant',
+    'WBR': 'Mardu', 'WBG': 'Abzan', 'WRG': 'Naya',
+    'UBR': 'Grixis', 'UBG': 'Sultai', 'URG': 'Temur', 'BRG': 'Jund',
+    'WUBR': 'Artifice', 'WUBG': 'Growth', 'WURG': 'Altruism',
+    'WBRG': 'Aggression', 'UBRG': 'Chaos',
+    'WUBRG': 'Domain','C': 'Colorless',
+}
+CHALLENGE_IDENTITY_CODES = ['C'] + [
+    ''.join(identity)
+    for size in range(1, len(CHALLENGE_COLOR_ORDER) + 1)
+    for identity in combinations(CHALLENGE_COLOR_ORDER, size)
+]
+
+
+def _normalize_color_identity(value):
+    value = str(value or '').upper()
+    identity = ''.join(color for color in CHALLENGE_COLOR_ORDER if color in value)
+    return identity or 'C'
+
+
+def _color_identity_label(identity):
+    return CHALLENGE_IDENTITY_NAMES.get(identity, identity)
 
 def admin_required(f):
     @wraps(f)
@@ -75,16 +105,19 @@ def parse_decklist_file(file_path):
                 continue
             
             # Match lines that start with a number (e.g., "1 Sol Ring")
-            match = re.match(r'^(\d+)\s+(.+)$', line)
+            match = re.match(r'^(\d+)\s*[xX]?\s*(.+)$', line)
             
             if match:
                 qty = int(match.group(1))
                 name = match.group(2).strip()
+                # Common exports append the printing after the card name,
+                # e.g. "1 Sol Ring (CMM) 396". Resolve by oracle name here.
+                name = re.sub(r'\s+\([A-Za-z0-9]{2,6}\)\s+\S+$', '', name).strip()
                 decklist_data.append((qty, name, current_category))
             else:
                 # If it doesn't start with a number, it's a category header
-                # Clean up formatting like "Commander" -> "Commander"
-                clean_cat = re.sub(r'\[.*?\]\s*', '', line).strip()
+                clean_cat = re.sub(r'^\s*(//|#)\s*', '', line).strip()
+                clean_cat = clean_cat.strip('[]').strip()
                 if clean_cat:
                     current_category = clean_cat
                     
@@ -199,10 +232,78 @@ def import_deck():
 
     return render_template('edh_import.html')
 
+@edh_bp.route('/deck/<int:deck_id>/replace-decklist', methods=['POST'])
+@login_required
+@admin_required
+@require_feature("edh_decks")
+def replace_decklist(deck_id):
+    """Replace an existing deck's card list from a text decklist upload."""
+    db = get_db()
+    deck = db.cursor.execute(
+        "SELECT deck_id, deck_name FROM edh_decks WHERE deck_id = ?",
+        (deck_id,)
+    ).fetchone()
+    if not deck:
+        db.close()
+        abort(404, description="Deck not found.")
+
+    upload = request.files.get('file')
+    if not upload or not upload.filename:
+        flash('Choose a .txt decklist to upload.', 'error')
+        db.close()
+        return redirect(url_for('edh.edh_view', deck_name=deck['deck_name']))
+
+    try:
+        with tempfile.TemporaryDirectory(prefix='mtg-deck-refresh-') as upload_folder:
+            file_path = os.path.join(upload_folder, 'deck.txt')
+            upload.save(file_path)
+            parsed_cards = parse_decklist_file(file_path)
+
+        if not parsed_cards:
+            raise ValueError('No decklist entries were found in that file.')
+
+        fetcher = ScryfallFetcher(db, setting=1)
+        resolved = {}
+        for quantity, card_name, category in parsed_cards:
+            if quantity < 1:
+                raise ValueError(f'Invalid quantity for {card_name}.')
+            scryfall_id = resolve_card_by_name(card_name, db, fetcher)
+            if not scryfall_id:
+                raise ValueError(f'Could not resolve "{card_name}". The existing decklist was kept.')
+
+            if scryfall_id in resolved:
+                resolved[scryfall_id]['quantity'] += quantity
+            else:
+                resolved[scryfall_id] = {
+                    'quantity': quantity,
+                    'category': category,
+                }
+
+        # Resolve every card before touching the saved list. The delete and
+        # replacement inserts then commit together, so a DB error preserves it.
+        db.conn.execute('BEGIN IMMEDIATE')
+        db.cursor.execute('DELETE FROM edh_deck_cards WHERE deck_id = ?', (deck_id,))
+        db.cursor.executemany('''
+            INSERT INTO edh_deck_cards (deck_id, scryfall_id, quantity, category)
+            VALUES (?, ?, ?, ?)
+        ''', [
+            (deck_id, scryfall_id, card['quantity'], card['category'])
+            for scryfall_id, card in resolved.items()
+        ])
+        db.commit()
+        flash(f"Updated {deck['deck_name']} with {len(resolved)} decklist entries.", 'success')
+    except Exception as e:
+        db.conn.rollback()
+        flash(f'Decklist was not updated: {e}', 'error')
+    finally:
+        db.close()
+
+    return redirect(url_for('edh.edh_view', deck_name=deck['deck_name']))
+
 @edh_bp.route('/edh/gallery')
 @require_feature("edh_decks")
 def edh_gallery():
-    """Renders the EDH Gallery View."""
+    """Renders the EDH gallery and its simple 32-identity tracker."""
     db = get_db() 
     
     decks = db.cursor.execute('''
@@ -219,7 +320,30 @@ def edh_gallery():
     ''').fetchall()
     
     db.close()
-    return render_template('edh_gallery.html', decks=decks)
+
+    decks_by_identity = {}
+    for row in decks:
+        deck = dict(row)
+        identity = _normalize_color_identity(deck.get('color_identity'))
+        decks_by_identity.setdefault(identity, []).append(deck)
+
+    identity_slots = [
+        {
+            'code': identity,
+            'label': _color_identity_label(identity),
+            'decks': decks_by_identity.get(identity, []),
+        }
+        for identity in CHALLENGE_IDENTITY_CODES
+    ]
+    filled_identity_count = sum(bool(slot['decks']) for slot in identity_slots)
+
+    return render_template(
+        'edh_gallery.html',
+        decks=decks,
+        identity_slots=identity_slots,
+        filled_identity_count=filled_identity_count,
+        gallery_view='identities' if request.args.get('view') == 'identities' else 'decks',
+    )
 
 @edh_bp.route('/edh/view/<deck_name>')
 @require_feature("edh_decks")
@@ -279,7 +403,6 @@ def edh_view(deck_name):
         'Planeswalkers': [], 'Battles': [], 'Instants': [], 
         'Sorceries': [], 'Lands': [], 'Other': []
     }
-    mana_curve = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, '6+': 0}
     
     for row in cards_data:
         card = dict(row)
@@ -339,29 +462,16 @@ def edh_view(deck_name):
         card['is_owned'] = card['quantity_owned'] >= card['quantity_needed']
         categorized_cards[cat].append(card)
         
-        if cat != 'Lands':
-            cmc = int(card['cmc']) if card['cmc'] is not None else 0
-            if cmc >= 6:
-                mana_curve['6+'] += card['quantity_needed']
-            else:
-                mana_curve[cmc] += card['quantity_needed']
 
     # CRITICAL: Moved db.close() to AFTER the loop completes!
     db.close()
-
-    total_non_lands = sum(mana_curve.values())
-    mana_curve_percentages = {
-        k: (v / total_non_lands * 100) if total_non_lands > 0 else 0 
-        for k, v in mana_curve.items()
-    }
 
     active_categories = {k: v for k, v in categorized_cards.items() if len(v) > 0}
 
     return render_template(
         'edh_detail.html', 
-        deck=deck, 
-        cards=active_categories, 
-        mana_curve=mana_curve_percentages
+        deck=deck,
+        cards=active_categories
     )
     
 @edh_bp.route('/deck/<int:deck_id>/add/<string:scryfall_id>', methods=['POST'])
