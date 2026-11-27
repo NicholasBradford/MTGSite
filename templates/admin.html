@@ -32,6 +32,14 @@
         <a href="/add/inventory/bulk" class="admin-menu-button">Start Import</a>
     </div>
 
+    <div class="admin-menu-card card-locations">
+        <div>
+            <h3><i class="fas fa-filter admin-menu-icon admin-menu-icon--locations"></i> Inventory Organizer</h3>
+            <p>Build ordered rules to route copies across your collection, apply copy limits, and mark cards tradeable.</p>
+        </div>
+        <a href="{{ url_for('admin.inventory_organizer') }}" class="admin-menu-button">Organize Inventory</a>
+    </div>
+
     <div class="admin-menu-card card-manual">
         <div>
             <h3><i class="fas fa-search-plus admin-menu-icon admin-menu-icon--manual"></i> Inventory Adder</h3>

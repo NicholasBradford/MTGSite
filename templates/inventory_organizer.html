@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+{% block title %}Inventory Organizer{% endblock %}
+{% block body_class %}inventory-organizer-page{% endblock %}
+
+{% block style %}
+.organizer-wrap, .organizer-wrap * { box-sizing: border-box; }
+.organizer-wrap { width: min(1320px, 100%); margin: 30px auto 60px; padding: 0 22px; }
+.organizer-header { margin-bottom: 24px; }
+.organizer-header p, .organizer-help, .organizer-rule small { color: var(--site-text-muted, #aaa); }
+.organizer-rule { border: 1px solid var(--site-border, #3a3a3a); background: var(--site-surface, #1c1c1c); border-radius: 10px; padding: 18px; margin: 16px 0; }
+.organizer-rule__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.organizer-rule__heading h2 { font-size: 1.1rem; margin: 0; }
+.organizer-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 20px; }
+.organizer-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.organizer-field[hidden] { display: none; }
+.organizer-field label { font-size: .88rem; color: var(--site-text-muted, #bbb); }
+.organizer-field input, .organizer-field select { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; min-height: 42px; padding: 9px 11px; color: var(--site-text, #eee); background: var(--site-background, #111); border: 1px solid var(--site-border, #444); border-radius: 6px; }
+.organizer-field--wide { grid-column: span 2; }
+.organizer-checkbox { display: flex; align-items: center; gap: 9px; min-height: 40px; }
+.organizer-checkbox input { width: auto; min-height: auto; }
+.organizer-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.organizer-button { border: 1px solid var(--site-border, #444); border-radius: 6px; padding: 10px 15px; color: var(--site-text, #eee); background: #272727; cursor: pointer; text-decoration: none; }
+.organizer-button--primary { background: var(--site-accent-teal, #167d82); border-color: var(--site-accent-teal, #167d82); font-weight: 700; }
+.organizer-button--danger { background: #6e2525; border-color: #9b3a3a; }
+.organizer-notice, .organizer-error, .organizer-preview { background: #1d2427; border: 1px solid #39484d; border-radius: 8px; padding: 14px 16px; margin: 18px 0; }
+.organizer-error { color: #ffb5ad; background: #321e1e; border-color: #784040; }
+.organizer-preview h2 { margin-top: 0; }
+.organizer-summary { display: flex; flex-wrap: wrap; gap: 18px; margin: 14px 0; }
+.organizer-summary strong { color: var(--site-accent-teal, #7ed9d2); }
+.organizer-table-wrap { overflow-x: auto; }
+.organizer-table { width: 100%; border-collapse: collapse; min-width: 750px; }
+.organizer-table th, .organizer-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--site-border, #333); }
+.organizer-table th { color: var(--site-text-muted, #bbb); font-size: .85rem; }
+.organizer-route-table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+.organizer-route-table th, .organizer-route-table td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--site-border, #333); }
+.organizer-details { margin-top: 20px; }
+.organizer-details summary { cursor: pointer; color: var(--site-accent-teal, #7ed9d2); font-weight: 600; padding: 10px 0; }
+.organizer-details .organizer-table-wrap { max-height: 560px; overflow: auto; }
+.organizer-rule-note { margin-top: 12px; padding: 11px 13px; background: #171717; border-radius: 6px; color: var(--site-text-muted, #bbb); }
+@media (max-width: 940px) { .organizer-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .organizer-wrap { padding: 0 12px; } .organizer-fields { grid-template-columns: 1fr; } .organizer-field--wide { grid-column: auto; } }
+{% endblock %}
+
+{% block content %}
+<main class="organizer-wrap">
+    <header class="organizer-header">
+        <h1>Inventory Organizer</h1>
+        <p>Create ordered rules to move or mark copies across your entire collection.</p>
+    </header>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}<div class="organizer-notice" role="status">{{ message }}</div>{% endfor %}
+    {% endwith %}
+
+    {% if organizer_error %}<div class="organizer-error" role="alert">{{ organizer_error }}</div>{% endif %}
+
+    <div class="organizer-notice">
+        Rules run from top to bottom. Later rules see the location and tradeable status produced by earlier rules.
+        Copies assigned to decks are protected by default. Every run starts with a preview; nothing changes until you apply it.
+    </div>
+
+    <form id="organizer-form" method="POST" action="{{ url_for('admin.inventory_organizer') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" id="rules-json" name="rules_json" value="">
+
+        <div id="rules-list">
+            {% for rule in rules %}
+            <section class="organizer-rule" data-rule>
+                <div class="organizer-rule__heading">
+                    <h2>Rule <span data-rule-number>{{ loop.index }}</span></h2>
+                    <button class="organizer-button organizer-button--danger" type="button" data-remove-rule>Remove rule</button>
+                </div>
+                <div class="organizer-fields">
+                    <div class="organizer-field">
+                        <label>Set code</label>
+                        <input type="text" data-field="set_code" maxlength="12" placeholder="Any set" value="{{ rule.get('set_code', '') }}">
+                    </div>
+                    <div class="organizer-field organizer-field--wide">
+                        <label>Card name contains</label>
+                        <input type="text" data-field="name" maxlength="100" placeholder="Any card name" value="{{ rule.get('name', '') }}">
+                    </div>
+                    <div class="organizer-field">
+                        <label>Current location filter</label>
+                        <select data-field="location">
+                            <option value="any" {% if rule.get('location', 'any') == 'any' %}selected{% endif %}>Any location in collection</option>
+                            <option value="unassigned" {% if rule.get('location') == 'unassigned' %}selected{% endif %}>Unassigned</option>
+                            {% for loc in locations %}<option value="{{ loc.location_id }}" {% if rule.get('location')|string == loc.location_id|string %}selected{% endif %}>{{ loc.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="organizer-field">
+                        <label>Finish filter</label>
+                        <select data-field="finish">
+                            <option value="any" {% if rule.get('finish', 'any') == 'any' %}selected{% endif %}>Any finish</option>
+                            {% for finish in finishes %}<option value="{{ finish }}" {% if rule.get('finish') == finish %}selected{% endif %}>{{ finish|title }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="organizer-field">
+                        <label>Tradeable status filter</label>
+                        <select data-field="tradeable">
+                            <option value="any" {% if rule.get('tradeable', 'any') == 'any' %}selected{% endif %}>Any status</option>
+                            <option value="yes" {% if rule.get('tradeable') == 'yes' %}selected{% endif %}>Already tradeable</option>
+                            <option value="no" {% if rule.get('tradeable') == 'no' %}selected{% endif %}>Not tradeable</option>
+                        </select>
+                    </div>
+                    <div class="organizer-field">
+                        <label>Keep this many copies</label>
+                        <input type="number" data-field="keep_copies" min="1" max="10000" placeholder="No copy limit" value="{{ rule.get('keep_copies') if rule.get('keep_copies') is not none else '' }}">
+                    </div>
+                    <div class="organizer-field">
+                        <label>Copy limit counts</label>
+                        <select data-field="count_scope">
+                            <option value="matches" {% if rule.get('count_scope', 'matches') == 'matches' %}selected{% endif %}>Copies matching this rule</option>
+                            <option value="collection" {% if rule.get('count_scope') == 'collection' %}selected{% endif %}>All copies in the collection</option>
+                        </select>
+                    </div>
+                    <div class="organizer-field">
+                        <label>Action</label>
+                        <select data-field="action">
+                            <option value="move" {% if rule.get('action') == 'move' %}selected{% endif %}>Move to a location</option>
+                            <option value="mark_tradeable" {% if rule.get('action', 'mark_tradeable') == 'mark_tradeable' %}selected{% endif %}>Mark tradeable</option>
+                            <option value="clear_tradeable" {% if rule.get('action') == 'clear_tradeable' %}selected{% endif %}>Remove tradeable mark</option>
+                            <option value="move_mark_tradeable" {% if rule.get('action') == 'move_mark_tradeable' %}selected{% endif %}>Move and mark tradeable</option>
+                            <option value="move_clear_tradeable" {% if rule.get('action') == 'move_clear_tradeable' %}selected{% endif %}>Move and remove tradeable mark</option>
+                        </select>
+                    </div>
+                    <div class="organizer-field" data-destination-field {% if rule.get('action', 'mark_tradeable') not in ['move', 'move_mark_tradeable', 'move_clear_tradeable'] %}hidden{% endif %}>
+                        <label>Destination</label>
+                        <select data-field="target_location">
+                            <option value="unassigned" {% if rule.get('target_location') == 'unassigned' %}selected{% endif %}>Unassigned</option>
+                            {% for loc in locations %}<option value="{{ loc.location_id }}" {% if rule.get('target_location')|string == loc.location_id|string %}selected{% endif %}>{{ loc.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="organizer-field organizer-field--wide">
+                        <label class="organizer-checkbox"><input type="checkbox" data-field="include_decks" {% if rule.get('include_decks') %}checked{% endif %}> Include copies assigned to decks</label>
+                    </div>
+                </div>
+                <div class="organizer-rule-note">A copy limit keeps the lowest inventory IDs and selects the rest. Limits group printings and finishes by Oracle card identity. “Copies matching this rule” counts after the filters above, so setting a location filter counts that location; “All copies” counts owned copies everywhere.</div>
+            </section>
+            {% endfor %}
+        </div>
+
+        <div class="organizer-actions">
+            <button type="button" id="add-rule" class="organizer-button">Add another rule</button>
+            <button type="submit" class="organizer-button organizer-button--primary">Preview changes</button>
+        </div>
+    </form>
+
+    <template id="rule-template">
+        <section class="organizer-rule" data-rule>
+            <div class="organizer-rule__heading"><h2>Rule <span data-rule-number></span></h2><button class="organizer-button organizer-button--danger" type="button" data-remove-rule>Remove rule</button></div>
+            <div class="organizer-fields">
+                <div class="organizer-field"><label>Set code</label><input type="text" data-field="set_code" maxlength="12" placeholder="Any set"></div>
+                <div class="organizer-field organizer-field--wide"><label>Card name contains</label><input type="text" data-field="name" maxlength="100" placeholder="Any card name"></div>
+                <div class="organizer-field"><label>Current location filter</label><select data-field="location"><option value="any">Any location in collection</option><option value="unassigned">Unassigned</option>{% for loc in locations %}<option value="{{ loc.location_id }}">{{ loc.name }}</option>{% endfor %}</select></div>
+                <div class="organizer-field"><label>Finish filter</label><select data-field="finish"><option value="any">Any finish</option>{% for finish in finishes %}<option value="{{ finish }}">{{ finish|title }}</option>{% endfor %}</select></div>
+                <div class="organizer-field"><label>Tradeable status filter</label><select data-field="tradeable"><option value="any">Any status</option><option value="yes">Already tradeable</option><option value="no">Not tradeable</option></select></div>
+                <div class="organizer-field"><label>Keep this many copies</label><input type="number" data-field="keep_copies" min="1" max="10000" placeholder="No copy limit"></div>
+                <div class="organizer-field"><label>Copy limit counts</label><select data-field="count_scope"><option value="matches">Copies matching this rule</option><option value="collection">All copies in the collection</option></select></div>
+                <div class="organizer-field"><label>Action</label><select data-field="action"><option value="move">Move to a location</option><option value="mark_tradeable" selected>Mark tradeable</option><option value="clear_tradeable">Remove tradeable mark</option><option value="move_mark_tradeable">Move and mark tradeable</option><option value="move_clear_tradeable">Move and remove tradeable mark</option></select></div>
+                <div class="organizer-field" data-destination-field hidden><label>Destination</label><select data-field="target_location"><option value="unassigned">Unassigned</option>{% for loc in locations %}<option value="{{ loc.location_id }}">{{ loc.name }}</option>{% endfor %}</select></div>
+                <div class="organizer-field organizer-field--wide"><label class="organizer-checkbox"><input type="checkbox" data-field="include_decks"> Include copies assigned to decks</label></div>
+            </div>
+            <div class="organizer-rule-note">A copy limit keeps the lowest inventory IDs and selects the rest. Limits group printings and finishes by Oracle card identity. “Copies matching this rule” counts after the filters above, so setting a location filter counts that location; “All copies” counts owned copies everywhere.</div>
+        </section>
+    </template>
+
+    {% if plan %}
+    <section class="organizer-preview" aria-live="polite">
+        <h2>Preview</h2>
+        <div class="organizer-summary">
+            <span><strong>{{ plan.change_count }}</strong> individual copies will change</span>
+            <span><strong>{{ plan.route_summary|length }}</strong> location/status routes</span>
+        </div>
+        <ul>
+            {% for result in plan.rules %}<li>Rule {{ result.number }} selected {{ result.matched }} copies; {{ result.changed_so_far }} copies in the plan had changed by this point.</li>{% endfor %}
+        </ul>
+        {% if plan.preview %}
+        <h3>Change summary</h3>
+        <div class="organizer-table-wrap">
+            <table class="organizer-route-table">
+                <thead><tr><th>From</th><th>To</th><th>Tradeable status</th><th>Copies</th></tr></thead>
+                <tbody>
+                    {% for row in plan.route_summary %}
+                    <tr>
+                        <td>{{ row.old_location_name or 'Unassigned' }}</td>
+                        <td>{{ row.new_location_name or 'Unassigned' }}</td>
+                        <td>{{ 'Yes' if row.old_tradeable else 'No' }} → {{ 'Yes' if row.new_tradeable else 'No' }}</td>
+                        <td>{{ row.quantity }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <details class="organizer-details">
+            <summary>Show card-by-card breakdown ({{ plan.preview|length }} rows)</summary>
+            <div class="organizer-table-wrap">
+                <table class="organizer-table">
+                    <thead><tr><th>Card</th><th>Set</th><th>Finish</th><th>From</th><th>To</th><th>Tradeable status</th><th>Copies</th></tr></thead>
+                    <tbody>
+                        {% for row in plan.preview %}
+                        <tr>
+                            <td>{{ row.name }}</td><td>{{ row.set_code or '—' }}</td><td>{{ row.finish or '—' }}</td>
+                            <td>{{ row.old_location_name or 'Unassigned' }}</td><td>{{ row.new_location_name or 'Unassigned' }}</td>
+                            <td>{{ 'Yes' if row.old_tradeable else 'No' }} → {{ 'Yes' if row.new_tradeable else 'No' }}</td>
+                            <td>{{ row.quantity }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        {% else %}<p>No copies would change with these rules.</p>{% endif %}
+        {% if preview_token %}
+        <form method="POST" action="{{ url_for('admin.apply_inventory_organizer_plan') }}" onsubmit="return confirm('Apply these changes to {{ plan.change_count }} card copies?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="preview_token" value="{{ preview_token }}">
+            <div class="organizer-actions"><button type="submit" class="organizer-button organizer-button--primary">Apply previewed changes</button></div>
+        </form>
+        {% endif %}
+    </section>
+    {% endif %}
+</main>
+{% endblock %}
+
+{% block script %}
+document.addEventListener('DOMContentLoaded', () => {
+    const list = document.getElementById('rules-list');
+    const template = document.getElementById('rule-template');
+    const form = document.getElementById('organizer-form');
+    const jsonInput = document.getElementById('rules-json');
+    const destinationActions = new Set(['move', 'move_mark_tradeable', 'move_clear_tradeable']);
+
+    function renumber() {
+        [...list.querySelectorAll('[data-rule]')].forEach((rule, index) => {
+            rule.querySelector('[data-rule-number]').textContent = index + 1;
+            const action = rule.querySelector('[data-field="action"]');
+            rule.querySelector('[data-destination-field]').hidden = !destinationActions.has(action.value);
+        });
+        document.getElementById('add-rule').disabled = list.querySelectorAll('[data-rule]').length >= {{ 12 }};
+    }
+
+    document.getElementById('add-rule').addEventListener('click', () => {
+        if (list.querySelectorAll('[data-rule]').length >= {{ 12 }}) return;
+        list.appendChild(template.content.cloneNode(true));
+        renumber();
+    });
+
+    list.addEventListener('click', event => {
+        const button = event.target.closest('[data-remove-rule]');
+        if (!button) return;
+        if (list.querySelectorAll('[data-rule]').length <= 1) {
+            alert('Keep at least one rule.');
+            return;
+        }
+        button.closest('[data-rule]').remove();
+        renumber();
+    });
+
+    list.addEventListener('change', event => {
+        if (event.target.matches('[data-field="action"]')) renumber();
+    });
+
+    form.addEventListener('submit', () => {
+        const rules = [...list.querySelectorAll('[data-rule]')].map(rule => {
+            const value = field => rule.querySelector(`[data-field="${field}"]`);
+            return {
+                set_code: value('set_code').value,
+                name: value('name').value,
+                location: value('location').value,
+                finish: value('finish').value,
+                tradeable: value('tradeable').value,
+                keep_copies: value('keep_copies').value,
+                count_scope: value('count_scope').value,
+                action: value('action').value,
+                target_location: value('target_location').value,
+                include_decks: value('include_decks').checked
+            };
+        });
+        jsonInput.value = JSON.stringify(rules);
+    });
+
+    renumber();
+});
+{% endblock %}
