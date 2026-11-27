@@ -45,7 +45,8 @@ app.config['IMAGE_PATH'] = IMAGE_FOLDER
 
 startup_db = CardDB()
 try:
-    startup_db.create_tables()
+    # Keep web startup responsive; build the local TCGCSV index during sync.
+    startup_db.create_tables(bootstrap_local_price_index=False)
     startup_db.commit()
 finally:
     startup_db.close()

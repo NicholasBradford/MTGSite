@@ -98,11 +98,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
 
-                setSyncStatus('success', 'Sync complete. Refreshing page...');
+                setSyncStatus('success', `${data.status} Refreshing in 4 seconds...`);
 
                 setTimeout(() => {
                     window.location.reload();
-                }, 1000);
+                }, 4000);
             }
         };
 
