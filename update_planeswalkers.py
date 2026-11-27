@@ -105,7 +105,7 @@ def download_card_image(card):
             print(f"Image download failed for {card.get('name')}: HTTP {img_res.status_code}")
             return ""
 
-    except requests.RequestException as e:
+    except (requests.RequestException, OSError) as e:
         print(f"Image download error for {card.get('name')}: {e}")
         return ""
 
@@ -298,7 +298,7 @@ def upsert_card_definition_and_printing(cursor, card, local_img_path):
 
     cursor.execute(
         """
-        INSERT OR REPLACE INTO card_printings
+        INSERT INTO card_printings
         (
             scryfall_id,
             oracle_id,
@@ -311,6 +311,15 @@ def upsert_card_definition_and_printing(cursor, card, local_img_path):
             current_price_foil
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(scryfall_id) DO UPDATE SET
+            oracle_id = excluded.oracle_id,
+            set_code = excluded.set_code,
+            collector_number = excluded.collector_number,
+            rarity = excluded.rarity,
+            image_url = COALESCE(NULLIF(excluded.image_url, ''), card_printings.image_url),
+            flavor_text = COALESCE(excluded.flavor_text, card_printings.flavor_text),
+            current_price = COALESCE(excluded.current_price, card_printings.current_price),
+            current_price_foil = COALESCE(excluded.current_price_foil, card_printings.current_price_foil)
         """,
         (
             scryfall_id,
@@ -466,6 +475,69 @@ def collect_cards_by_set():
     return grouped_cards
 
 
+def add_new_planeswalkers_to_tracker(manager):
+    """Query Scryfall and add only planeswalkers whose Oracle IDs are not tracked."""
+    cursor = manager.cursor
+    ensure_planeswalker_sort_index_column(cursor)
+
+    tracked_ids = {
+        row[0]
+        for row in cursor.execute(
+            "SELECT oracle_id FROM planeswalker_tracker"
+        ).fetchall()
+    }
+    max_sort_index = cursor.execute(
+        "SELECT COALESCE(MAX(sort_index), COUNT(*), 0) FROM planeswalker_tracker"
+    ).fetchone()[0]
+
+    grouped_cards = collect_cards_by_set()
+    added_count = 0
+    image_failures = []
+    next_sort_index = int(max_sort_index or 0) + 1
+
+    for cards in grouped_cards.values():
+        for card in sorted(cards, key=walker_sort_key):
+            oracle_id = card.get("oracle_id")
+            if not oracle_id and card.get("card_faces"):
+                oracle_id = card["card_faces"][0].get("oracle_id")
+
+            if not oracle_id or oracle_id in tracked_ids:
+                continue
+
+            inserted, image_processed = process_tracker_card(
+                cursor, card, next_sort_index
+            )
+            if not inserted:
+                tracked_ids.add(oracle_id)
+                continue
+
+            tracked_ids.add(oracle_id)
+            added_count += 1
+            next_sort_index += 1
+            if not image_processed:
+                image_failures.append(card.get("name", "Unknown planeswalker"))
+
+    status = "Success"
+    message = f"Scryfall check found and added {added_count} new planeswalker(s)."
+    if image_failures:
+        message += " Images could not be saved for: " + ", ".join(image_failures) + "."
+
+    manager.cursor.execute(
+        """
+        INSERT INTO update_log (task_name, cards_updated, status, message)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("Planeswalker Tracker Update", added_count, status, message),
+    )
+    manager.commit()
+
+    return {
+        "added_count": added_count,
+        "image_failures": image_failures,
+        "scanned_count": sum(len(cards) for cards in grouped_cards.values()),
+    }
+
+
 def process_tracker_card(cursor, card, sort_index):
     """Process one card through the image, tracker, definition, and printing pipeline."""
     local_img_path = download_card_image(card)
@@ -481,8 +553,9 @@ def process_tracker_card(cursor, card, sort_index):
     if inserted:
         print(f"Added tracker card: {card.get('name')}")
 
-    if local_img_path:
-        upsert_card_definition_and_printing(cursor, card, local_img_path)
+    # Keep the printing and card definition available even if image storage is
+    # temporarily unavailable; repair_existing_planeswalker_images can retry later.
+    upsert_card_definition_and_printing(cursor, card, local_img_path)
 
     return inserted, image_processed
 

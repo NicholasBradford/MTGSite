@@ -121,6 +121,26 @@
 	transform: scale(0.98);
 }
 
+.admin-flash {
+	margin: 0 0 18px;
+	padding: 12px 16px;
+	border: 1px solid var(--site-border-bright);
+	border-radius: var(--site-radius-sm);
+	background: var(--site-surface-2);
+	color: var(--site-text-heading);
+}
+
+.admin-flash--error,
+.admin-flash--warning {
+	border-color: var(--site-accent-red-soft);
+	color: var(--site-accent-red-soft);
+}
+
+.admin-flash--success {
+	border-color: var(--site-accent-green-soft);
+	color: var(--site-accent-green-soft);
+}
+
 .admin-sorter-form {
 	display: flex;
 	flex-direction: column;

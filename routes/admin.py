@@ -10,6 +10,7 @@ from services.inventory_organizer import (
     build_inventory_plan,
     normalize_rules,
 )
+from update_planeswalkers import add_new_planeswalkers_to_tracker
 try:
     from services.tcgcsv_prices import (
         resolve_local_price_snapshot_path,
@@ -719,6 +720,37 @@ def admin_dashboard():
                            infrastructure_health=infrastructure_health,
                            tcgcsv_snapshot_health=tcgcsv_snapshot_health,
                            attention_items=attention_items)
+
+
+@admin_bp.route('/admin/planeswalkers/update', methods=['POST'])
+@login_required
+@admin_required
+def update_planeswalker_tracker():
+    manager = get_db()
+    try:
+        result = add_new_planeswalkers_to_tracker(manager)
+        added_count = result["added_count"]
+        image_failures = result["image_failures"]
+
+        if added_count:
+            message = f"Added {added_count} new planeswalker(s) from Scryfall."
+            category = "success"
+        else:
+            message = (
+                f"Scryfall check complete ({result['scanned_count']} planeswalkers checked). "
+                "No new planeswalkers need tracking."
+            )
+            category = "info"
+
+        if image_failures:
+            message += f" Images could not be saved for {len(image_failures)} card(s)."
+            category = "warning"
+
+        flash(message, category)
+    except Exception as error:
+        manager.conn.rollback()
+        flash(f"Planeswalker update failed: {error}", "error")
+    return redirect(url_for("admin.admin"))
 
 @admin_bp.route('/api/manage_trade', methods=['POST'])
 @login_required

@@ -44,6 +44,27 @@
         }
     }
 
+    .planeswalker-vault-page .pw-pagination {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-wrap: wrap; 
+        gap: 10px;
+        margin: 28px auto 36px;
+    }
+
+    .planeswalker-vault-page .pw-pagination-status {
+        min-width: 120px;
+        text-align: center;
+        color: var(--site-text-muted, #bbb);
+        font-weight: 600;
+    }
+
+    .planeswalker-vault-page .pw-pagination .is-disabled {
+        opacity: 0.45;
+        pointer-events: none;
+    }
+
 {% endblock %}
 
 {% block content %}
@@ -99,7 +120,32 @@
         {% endif %}
     </div>
 
-    <div id="scroll-sentinel" style="height: 20px;"></div>
+    <nav class="pw-pagination" aria-label="Planeswalker pages">
+        {% if page > 1 %}
+            <a class="site-button site-button--ghost"
+            href="{{ url_for('collection.planeswalker_collection', page=1, name_query=name_query or none) }}">First</a>
+            <a class="site-button site-button--ghost"
+            href="{{ url_for('collection.planeswalker_collection', page=page - 1, name_query=name_query or none) }}">&lt; Previous</a>
+        {% else %}
+            <span class="site-button site-button--ghost is-disabled" aria-disabled="true">First</span>
+            <span class="site-button site-button--ghost is-disabled" aria-disabled="true">&lt; Previous</span>
+        {% endif %}
+
+        <span class="pw-pagination-status" aria-current="page">
+            Page {{ page }} of {{ total_pages }}
+        </span>
+
+        {% if page < total_pages %}
+            <a class="site-button site-button--ghost"
+            href="{{ url_for('collection.planeswalker_collection', page=page + 1, name_query=name_query or none) }}">Next &gt;</a>
+            <a class="site-button site-button--ghost"
+            href="{{ url_for('collection.planeswalker_collection', page=total_pages, name_query=name_query or none) }}">Last</a>
+        {% else %}
+            <span class="site-button site-button--ghost is-disabled" aria-disabled="true">Next &gt;</span>
+            <span class="site-button site-button--ghost is-disabled" aria-disabled="true">Last</span>
+        {% endif %}
+    </nav>
+
 
     <div id="loading-indicator" style="display: none; text-align: center; padding: 20px; color: #aaa;">
         <p>Locating Sparks...</p>

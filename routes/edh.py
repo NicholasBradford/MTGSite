@@ -29,6 +29,10 @@ CHALLENGE_IDENTITY_CODES = ['C'] + [
     for size in range(1, len(CHALLENGE_COLOR_ORDER) + 1)
     for identity in combinations(CHALLENGE_COLOR_ORDER, size)
 ]
+CHALLENGE_BUILD_PHASES = (
+    'Open', 'Assigned', 'Brewing', 'Designed', 'Building',
+    'Goldfishing', 'Playtest', 'Active',
+)
 
 
 def _normalize_color_identity(value):
@@ -311,6 +315,7 @@ def edh_gallery():
             d.deck_id, 
             d.deck_name, 
             d.color_identity, 
+            d.build_phase,
             cd.name AS commander_name, 
             cp.image_url
         FROM edh_decks d
@@ -327,6 +332,17 @@ def edh_gallery():
         identity = _normalize_color_identity(deck.get('color_identity'))
         decks_by_identity.setdefault(identity, []).append(deck)
 
+    phase_codes = {
+        'Open': 'OP',
+        'Assigned': 'AS',
+        'Brewing': 'BR',
+        'Designed': 'DS',
+        'Building': 'BL',
+        'Goldfishing': 'GF',
+        'Playtest': 'PT',
+        'Active': 'AC',
+    }
+
     identity_slots = [
         {
             'code': identity,
@@ -342,6 +358,7 @@ def edh_gallery():
         decks=decks,
         identity_slots=identity_slots,
         filled_identity_count=filled_identity_count,
+        phase_codes=phase_codes,
         gallery_view='identities' if request.args.get('view') == 'identities' else 'decks',
     )
 
@@ -360,6 +377,7 @@ def edh_view(deck_name):
             d.deck_id, 
             d.deck_name, 
             d.color_identity, 
+            d.build_phase,
             cd.name AS commander_name, 
             cp.image_url
         FROM edh_decks d
@@ -471,8 +489,43 @@ def edh_view(deck_name):
     return render_template(
         'edh_detail.html', 
         deck=deck,
-        cards=active_categories
+        cards=active_categories,
+        build_phases=CHALLENGE_BUILD_PHASES,
     )
+
+
+@edh_bp.route('/deck/<int:deck_id>/build-phase', methods=['POST'])
+@login_required
+@admin_required
+@require_feature("edh_decks")
+def update_deck_build_phase(deck_id):
+    phase = (request.form.get('build_phase') or '').strip()
+    if phase not in CHALLENGE_BUILD_PHASES:
+        abort(400, description="Invalid Commander build phase.")
+
+    db = get_db()
+    try:
+        deck = db.cursor.execute(
+            "SELECT deck_name FROM edh_decks WHERE deck_id = ?",
+            (deck_id,),
+        ).fetchone()
+        if not deck:
+            abort(404, description="Commander deck not found.")
+
+        db.cursor.execute(
+            "UPDATE edh_decks SET build_phase = ? WHERE deck_id = ?",
+            (phase, deck_id),
+        )
+        db.commit()
+        flash(f"Updated {deck['deck_name']} to {phase}.", 'success')
+        deck_name = deck['deck_name']
+    except Exception:
+        db.conn.rollback()
+        raise
+    finally:
+        db.close()
+
+    return redirect(url_for('edh.edh_view', deck_name=deck_name))
     
 @edh_bp.route('/deck/<int:deck_id>/add/<string:scryfall_id>', methods=['POST'])
 @login_required

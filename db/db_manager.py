@@ -457,6 +457,7 @@ class CardDB:
                 deck_name VARCHAR(255) NOT NULL,
                 commander_scryfall_id VARCHAR(36) NOT NULL,
                 color_identity VARCHAR(10),
+                build_phase TEXT NOT NULL DEFAULT 'Open',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         ''')
@@ -498,6 +499,7 @@ class CardDB:
         for table, column, definition in (
             ("wishlist", "non_specific", "INTEGER DEFAULT 0"),
             ("planeswalker_tracker", "sort_index", "INTEGER"),
+            ("edh_decks", "build_phase", "TEXT NOT NULL DEFAULT 'Open'"),
         ):
             columns = {row[1] for row in self.cursor.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
