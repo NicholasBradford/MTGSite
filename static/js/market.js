@@ -91,6 +91,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (data.progress === 100) {
                 source.close();
+
+                if (!String(data.status || '').startsWith('TCGCSV sync complete.')) {
+                    setSyncStatus('error', data.status || 'The market sync ended without a success message.');
+                    syncButton.disabled = false;
+                    return;
+                }
+
                 setSyncStatus('success', 'Sync complete. Refreshing page...');
 
                 setTimeout(() => {
@@ -111,6 +118,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!deferredSectionsContainer) {
             return;
         }
+
+        if (deferredSectionsContainer.dataset.loaded === 'true') {
+            return;
+        }
+        deferredSectionsContainer.dataset.loaded = 'true';
 
         const deferredUrl = deferredSectionsContainer.dataset.deferredUrl;
 
@@ -164,5 +176,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     markActiveFilterFromUrl();
     markActiveSortFromUrl();
-    loadDeferredSections();
+
+    if (deferredSectionsContainer && 'IntersectionObserver' in window) {
+        const deferredSectionsObserver = new IntersectionObserver((entries) => {
+            if (entries.some(entry => entry.isIntersecting)) {
+                deferredSectionsObserver.disconnect();
+                loadDeferredSections();
+            }
+        }, { rootMargin: '500px 0px' });
+
+        deferredSectionsObserver.observe(deferredSectionsContainer);
+    } else {
+        loadDeferredSections();
+    }
 });

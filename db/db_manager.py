@@ -528,6 +528,12 @@ class CardDB:
             CREATE INDEX IF NOT EXISTS idx_card_printings_oracle
                 ON card_printings(oracle_id);
 
+            CREATE INDEX IF NOT EXISTS idx_wishlist_scryfall
+                ON wishlist(scryfall_id);
+
+            CREATE INDEX IF NOT EXISTS idx_edh_deck_cards_scryfall
+                ON edh_deck_cards(scryfall_id);
+
             CREATE INDEX IF NOT EXISTS idx_card_printings_set_collector
                 ON card_printings(set_code, collector_number);
 
