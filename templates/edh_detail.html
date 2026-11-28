@@ -53,6 +53,31 @@
         font-size: 1.02rem;
     }
 
+    .deck-phase-form {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 9px;
+        margin-top: 15px;
+        position: relative;
+        z-index: 1;
+    }
+
+    .deck-phase-form label {
+        color: #c8c1ad;
+        font-size: 0.9rem;
+        font-weight: 700;
+    }
+
+    .deck-phase-form select {
+        min-width: 170px;
+        padding: 9px 12px;
+        border: 1px solid rgba(255, 202, 40, 0.35);
+        border-radius: 9px;
+        background: #171719;
+        color: #f4f1e8;
+    }
+
     .deck-notices {
         display: grid;
         gap: 8px;
@@ -597,6 +622,18 @@
         <p class="deck-kicker">Commander Loadout</p>
         <h1 class="deck-title">{{ deck['deck_name'] }}</h1>
         <p class="deck-subtitle">{{ deck['commander_name'] }} · {{ deck['color_identity'] }}</p>
+        {% if current_user.is_authenticated and current_user.role == 'admin' %}
+        <form class="deck-phase-form" action="{{ url_for('edh.update_deck_build_phase', deck_id=deck['deck_id']) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="build-phase">32 Deck Challenge phase</label>
+            <select id="build-phase" name="build_phase">
+                {% for phase in build_phases %}
+                <option value="{{ phase }}" {% if deck['build_phase'] == phase %}selected{% endif %}>{{ phase }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="site-button site-button--accent">Save</button>
+        </form>
+        {% endif %}
     </section>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -652,7 +689,7 @@
 
             <div class="vault-panel">
                 <div class="vault-panel-inner">
-                    <h3 class="panel-heading">Update Decklist</h3>
+                    <h3 class="panel-heading">{{ 'Upload Decklist' if not cards else 'Update Decklist' }}</h3>
                     <form action="{{ url_for('edh.replace_decklist', deck_id=deck['deck_id']) }}"
                           method="POST"
                           enctype="multipart/form-data"
@@ -663,7 +700,7 @@
                             Upload a plain text list. Cards are resolved before the current list is replaced.
                             If any card cannot be resolved, the current list stays as it is.
                         </p>
-                        <button type="submit" class="vault-btn add">Replace Decklist</button>
+                        <button type="submit" class="vault-btn add">{{ 'Upload Decklist' if not cards else 'Replace Decklist' }}</button>
                     </form>
                 </div>
             </div>
