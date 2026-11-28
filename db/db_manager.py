@@ -294,7 +294,7 @@ class CardDB:
                 os.remove(self.db_path)
             
     
-    def create_tables(self):
+    def create_tables(self, bootstrap_local_price_index=None):
         # Enable foreign keys in SQLite
         self.cursor.execute("PRAGMA foreign_keys = ON;")
         self.cursor.execute('PRAGMA journal_mode=WAL;')
@@ -374,6 +374,29 @@ class CardDB:
                 FOREIGN KEY (scryfall_id) REFERENCES card_printings (scryfall_id)
             )
         ''')
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS market_price_pairs (
+                scryfall_id TEXT PRIMARY KEY,
+                old_price_usd REAL,
+                new_price_usd REAL,
+                old_price_foil REAL,
+                new_price_foil REAL,
+                latest_scraped_at TEXT,
+                previous_scraped_at TEXT,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (scryfall_id) REFERENCES card_printings (scryfall_id)
+            )
+        ''')
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS market_price_pair_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                dirty INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        self.cursor.execute(
+            "INSERT OR IGNORE INTO market_price_pair_state (id, dirty) VALUES (1, 1)"
+        )
         self.cursor.execute('''
             CREATE TABLE IF NOT EXISTS wishlist (
                 wish_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -528,6 +551,12 @@ class CardDB:
             CREATE INDEX IF NOT EXISTS idx_card_printings_oracle
                 ON card_printings(oracle_id);
 
+            CREATE INDEX IF NOT EXISTS idx_wishlist_scryfall
+                ON wishlist(scryfall_id);
+
+            CREATE INDEX IF NOT EXISTS idx_edh_deck_cards_scryfall
+                ON edh_deck_cards(scryfall_id);
+
             CREATE INDEX IF NOT EXISTS idx_card_printings_set_collector
                 ON card_printings(set_code, collector_number);
 
@@ -539,15 +568,46 @@ class CardDB:
 
             CREATE INDEX IF NOT EXISTS idx_price_history_source_scryfall_scraped
                 ON price_history(source, scryfall_id, scraped_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_market_price_pairs_latest
+                ON market_price_pairs(latest_scraped_at);
+
+            CREATE TRIGGER IF NOT EXISTS trg_price_history_market_pairs_insert
+            AFTER INSERT ON price_history
+            BEGIN
+                UPDATE market_price_pair_state
+                SET dirty = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_price_history_market_pairs_update
+            AFTER UPDATE ON price_history
+            BEGIN
+                UPDATE market_price_pair_state
+                SET dirty = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_price_history_market_pairs_delete
+            AFTER DELETE ON price_history
+            BEGIN
+                UPDATE market_price_pair_state
+                SET dirty = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1;
+            END;
         """)  
         
         self.initialize_locations()
 
-        try:
-            self.ensure_local_price_sidecar_index()
-        except Exception:
-            # Sidecar index bootstrap is best-effort and should not block app startup.
-            pass
+        if bootstrap_local_price_index is None:
+            bootstrap_local_price_index = (
+                os.environ.get("BOOTSTRAP_LOCAL_PRICE_INDEX", "0").strip().lower()
+                in ("1", "true", "yes", "on")
+            )
+
+        if bootstrap_local_price_index:
+            try:
+                self.ensure_local_price_sidecar_index()
+            except Exception:
+                # Sidecar index bootstrap is best-effort and should not block app startup.
+                pass
 
         self.commit()
         
