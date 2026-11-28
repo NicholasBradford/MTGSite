@@ -52,12 +52,30 @@ def admin_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
-def resolve_card_by_name(card_name, db, fetcher):
-    """
-    Checks if a card exists in the DB by name. 
-    If not, fetches its set/collector info from Scryfall and uses ScryfallFetcher to add it.
-    """
-    # 1. Check local DB first
+def lookup_scryfall_card(card_name):
+    """Look up an exact card name on Scryfall."""
+    time.sleep(0.1)
+    response = requests.get(
+        'https://api.scryfall.com/cards/named',
+        params={'exact': card_name},
+        headers={'User-Agent': 'MTG-Collection-Tracker/1.0'},
+        timeout=20,
+    )
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    data = response.json()
+    return data if isinstance(data, dict) and data.get('object') != 'error' else None
+
+
+def color_identity_from_scryfall(card_data):
+    """Return the Scryfall color identity in WUBRG order, or C for colorless."""
+    colors = card_data.get('color_identity') or []
+    return ''.join(color for color in CHALLENGE_COLOR_ORDER if color in colors) or 'C'
+
+
+def resolve_card_by_name(card_name, db, fetcher, scryfall_data=None):
+    """Resolve a local printing or add the matching Scryfall printing."""
     db.cursor.execute('''
         SELECT cp.scryfall_id 
         FROM card_printings cp
@@ -69,30 +87,15 @@ def resolve_card_by_name(card_name, db, fetcher):
     
     if res:
         return res['scryfall_id']
-        
-    # 2. Not in DB - Ping Scryfall by exact name
-    print(f"Card not found locally. Resolving '{card_name}' via Scryfall API...")
-    
-    # Scryfall API requires a slight delay to respect rate limits (10 requests / second)
-    time.sleep(0.1) 
-    
-    # Use exact match. (Scryfall handles "Face A // Face B" syntax cleanly)
-    api_url = 'https://api.scryfall.com/cards/named'
-    response = requests.get(api_url, params={'exact': card_name}, headers={'User-Agent': 'MTG-Collection-Tracker/1.0'}, timeout=20)
-    
-    if response.status_code == 200:
-        data = response.json()
-        set_code = data.get('set')
-        collector_number = str(data.get('collector_number'))
-        
-        # 3. Trigger your existing ScryfallFetcher tool
-        print(f"Found {card_name} in set {set_code.upper()} #{collector_number}. Downloading...")
-        scryfall_id = fetcher.fetch_and_add(set_code, collector_number)
-        
-        return scryfall_id
-    else:
-        print(f"WARNING: Could not find '{card_name}' on Scryfall. Skipping.")
+
+    card_data = scryfall_data or lookup_scryfall_card(card_name)
+    if not card_data:
         return None
+    set_code = card_data.get('set')
+    collector_number = card_data.get('collector_number')
+    if not set_code or collector_number is None:
+        return None
+    return fetcher.fetch_and_add(set_code, str(collector_number))
 
 def parse_decklist_file(file_path):
     """
@@ -208,33 +211,67 @@ def get_available_card_location(self, scryfall_id):
 @admin_required
 @require_feature("edh_decks")
 def import_deck():
+    """Create the commander entry; the decklist is uploaded from its detail page."""
     if request.method == 'POST':
-        if 'file' not in request.files:
-            return "No file part", 400
-            
-        file = request.files['file']
-        if file.filename == '':
-            return "No selected file", 400
-        
-        # Required Form Fields
-        deck_name = request.form.get('deck_name')
-        color_identity = request.form.get('color_identity')
-        commander_name = request.form.get('commander_name')
-        
-        if not all([deck_name, color_identity, commander_name]):
-            return "Missing required deck details.", 400
-        
-        # A client filename must never control a server filesystem path.
-        try:
-            with tempfile.TemporaryDirectory(prefix='mtg-deck-') as upload_folder:
-                file_path = os.path.join(upload_folder, 'deck.txt')
-                file.save(file_path)
-                process_and_import_deck(file_path, deck_name, color_identity, commander_name)
-            return "Deck Imported Successfully!"
-        except Exception as e:
-            return f"Failed to import deck: {str(e)}", 500
+        commander_name = (request.form.get('commander_name') or '').strip()
+        deck_name = (request.form.get('deck_name') or '').strip()
+        if not commander_name:
+            flash('Enter a commander name.', 'error')
+            return render_template('edh_import.html', commander_name=commander_name, deck_name=deck_name)
 
-    return render_template('edh_import.html')
+        try:
+            commander_data = lookup_scryfall_card(commander_name)
+            if not commander_data:
+                raise ValueError(f'Could not find "{commander_name}" on Scryfall. Check the spelling and try again.')
+
+            canonical_name = commander_data.get('name') or commander_name
+            deck_name = deck_name or canonical_name
+            if len(deck_name) > 255:
+                raise ValueError('Deck name must be 255 characters or fewer.')
+            color_identity = color_identity_from_scryfall(commander_data)
+
+            db = get_db()
+            try:
+                duplicate = db.cursor.execute(
+                    'SELECT 1 FROM edh_decks WHERE deck_name = ? LIMIT 1',
+                    (deck_name,),
+                ).fetchone()
+                if duplicate:
+                    raise ValueError(f'A deck named "{deck_name}" already exists.')
+
+                fetcher = ScryfallFetcher(db, setting=1)
+                commander_scryfall_id = resolve_card_by_name(
+                    canonical_name,
+                    db,
+                    fetcher,
+                    scryfall_data=commander_data,
+                )
+                if not commander_scryfall_id:
+                    raise ValueError(f'Could not add "{canonical_name}" to the card database.')
+
+                db.cursor.execute('''
+                    INSERT INTO edh_decks (deck_name, commander_scryfall_id, color_identity)
+                    VALUES (?, ?, ?)
+                ''', (deck_name, commander_scryfall_id, color_identity))
+                db.commit()
+            except Exception:
+                db.conn.rollback()
+                raise
+            finally:
+                db.close()
+
+            flash(f'Added {canonical_name} with {color_identity} color identity. Upload its decklist below.', 'success')
+            return redirect(url_for('edh.edh_view', deck_name=deck_name))
+        except (ValueError, requests.RequestException) as error:
+            flash(f'Commander was not added: {error}', 'error')
+        except Exception:
+            flash('Commander could not be added because of a database or card import error.', 'error')
+
+    return render_template(
+        'edh_import.html',
+        commander_name=(request.form.get('commander_name') or '').strip(),
+        deck_name=(request.form.get('deck_name') or '').strip(),
+    )
 
 @edh_bp.route('/deck/<int:deck_id>/replace-decklist', methods=['POST'])
 @login_required

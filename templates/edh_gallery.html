@@ -322,6 +322,9 @@
         margin-top: 10px;
     }
 
+    .edh-hero .btn.btn-primary{display:inline-flex;align-items:center;margin-top:1rem;padding:.72rem 1.15rem;border:1px solid #ffe58a;border-radius:999px;background:linear-gradient(135deg,#ffe58a,#ffca28);color:#1b1b1d;font-weight:800;text-decoration:none;box-shadow:0 6px 18px #0006;transition:transform .2s ease,box-shadow .2s ease}
+    .edh-hero .btn.btn-primary:hover{transform:translateY(-2px);box-shadow:0 10px 24px #0008}
+
     @media (max-width: 600px) {
         .edh-gallery-page {
             padding: 20px 14px 40px;
@@ -348,6 +351,9 @@
         <p class="edh-subtitle">
             Browse your Commander decks and the cards you own for each list.
         </p>
+        {% if current_user.is_authenticated and current_user.role == 'admin' %}
+        <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Add Commander Deck</a>
+        {% endif %}
     </section>
 
     <nav class="edh-page-tabs" aria-label="Commander views">
@@ -422,8 +428,8 @@
     {% else %}
     <div class="admin-card empty-gallery-message">
         <h3 class="text-muted">No decks found.</h3>
-        <p>Head over to the import page to add your first EDH deck.</p>
-        <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Import Deck</a>
+        <p>Add the commander first; its color identity will be filled from Scryfall. You can upload the decklist from the new deck's page.</p>
+        <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Add Commander Deck</a>
     </div>
     {% endif %}
     {% endif %}

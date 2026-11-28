@@ -689,7 +689,7 @@
 
             <div class="vault-panel">
                 <div class="vault-panel-inner">
-                    <h3 class="panel-heading">Update Decklist</h3>
+                    <h3 class="panel-heading">{{ 'Upload Decklist' if not cards else 'Update Decklist' }}</h3>
                     <form action="{{ url_for('edh.replace_decklist', deck_id=deck['deck_id']) }}"
                           method="POST"
                           enctype="multipart/form-data"
@@ -700,7 +700,7 @@
                             Upload a plain text list. Cards are resolved before the current list is replaced.
                             If any card cannot be resolved, the current list stays as it is.
                         </p>
-                        <button type="submit" class="vault-btn add">Replace Decklist</button>
+                        <button type="submit" class="vault-btn add">{{ 'Upload Decklist' if not cards else 'Replace Decklist' }}</button>
                     </form>
                 </div>
             </div>
