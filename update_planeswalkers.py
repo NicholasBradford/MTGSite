@@ -138,6 +138,10 @@ def fetch_planeswalker_cards():
     """
     Pull the planeswalker backbone from Scryfall in historical release order.
 
+    Prefer the oldest regular English paper printing for each card. Then run a
+    fallback search for any Oracle IDs with no regular printing, so walkers
+    available only as borderless/special cards are still included.
+
     Urza, Planeswalker is a melded result rather than a collectible front-facing
     card, so it is replaced with its two meld components.
 
@@ -147,51 +151,72 @@ def fetch_planeswalker_cards():
     excluded_set_terms = " ".join(
         f"-set:{set_code}" for set_code in sorted(EXCLUDED_BACKBONE_SETS)
     )
-
-    query = (
+    base_query = (
         "type:planeswalker "
         "(game:paper) "
         "legal:commander "
-        "is:default "
-        "prefer:oldest "
-        "language:english "
+        "lang:en "
         f"{excluded_set_terms}"
     ).strip()
+    query_passes = (
+        f"{base_query} is:default prefer:oldest",
+        f"{base_query} prefer:oldest",
+    )
 
-    url = "https://api.scryfall.com/cards/search"
-    params = {
-        "q": query,
-        "order": "released",
-        "dir": "asc",
-    }
+    def search_cards(query):
+        url = "https://api.scryfall.com/cards/search"
+        params = {
+            "q": query,
+            "order": "released",
+            "dir": "asc",
+            "unique": "cards",
+        }
 
-    while url:
-        response = requests.get(url, params=params, headers=headers, timeout=20)
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"Scryfall search failed: HTTP {response.status_code} - {response.text[:300]}"
-            )
+        while url:
+            response = requests.get(url, params=params, headers=headers, timeout=20)
+            if response.status_code != 200:
+                raise RuntimeError(
+                    f"Scryfall search failed: HTTP {response.status_code} - {response.text[:300]}"
+                )
 
-        payload = response.json()
+            payload = response.json()
+            yield from payload.get("data", [])
 
-        for card in payload.get("data", []):
+            url = payload.get("next_page") if payload.get("has_more") else None
+            params = None
+            if url:
+                time.sleep(0.1)
+
+    def card_oracle_id(card):
+        if card.get("oracle_id"):
+            return card["oracle_id"]
+        faces = card.get("card_faces") or []
+        return faces[0].get("oracle_id") if faces else None
+
+    seen_oracle_ids = set()
+    for query in query_passes:
+        # Scryfall's regular-printing pass is authoritative. The second pass
+        # contributes only cards that had no regular English paper printing.
+        if seen_oracle_ids:
+            time.sleep(0.1)
+
+        for card in search_cards(query):
             card_set = card.get("set", "").lower()
-
             if card_set in EXCLUDED_BACKBONE_SETS:
                 print(f"Skipping excluded backbone set card: {card.get('name')} [{card_set.upper()}]")
                 continue
+
+            oracle_id = card_oracle_id(card)
+            if oracle_id and oracle_id in seen_oracle_ids:
+                continue
+            if oracle_id:
+                seen_oracle_ids.add(oracle_id)
 
             if card.get("name") == "Urza, Planeswalker":
                 yield fetch_named_card_exact("Urza, Lord Protector", set_code="bro")
                 yield fetch_named_card_exact("The Mightstone and Weakstone", set_code="bro")
             else:
                 yield card
-
-        url = payload.get("next_page") if payload.get("has_more") else None
-        params = None
-
-        if url:
-            time.sleep(0.1)
 
 
 # ---------------------------------------------------------------------------

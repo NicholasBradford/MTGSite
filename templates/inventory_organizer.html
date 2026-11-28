@@ -16,8 +16,6 @@
 .organizer-field label { font-size: .88rem; color: var(--site-text-muted, #bbb); }
 .organizer-field input, .organizer-field select { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; min-height: 42px; padding: 9px 11px; color: var(--site-text, #eee); background: var(--site-background, #111); border: 1px solid var(--site-border, #444); border-radius: 6px; }
 .organizer-field--wide { grid-column: span 2; }
-.organizer-checkbox { display: flex; align-items: center; gap: 9px; min-height: 40px; }
-.organizer-checkbox input { width: auto; min-height: auto; }
 .organizer-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .organizer-button { border: 1px solid var(--site-border, #444); border-radius: 6px; padding: 10px 15px; color: var(--site-text, #eee); background: #272727; cursor: pointer; text-decoration: none; }
 .organizer-button--primary { background: var(--site-accent-teal, #167d82); border-color: var(--site-accent-teal, #167d82); font-weight: 700; }
@@ -56,7 +54,8 @@
 
     <div class="organizer-notice">
         Rules run from top to bottom. Later rules see the location and tradeable status produced by earlier rules.
-        Copies assigned to decks are protected by default. Every run starts with a preview; nothing changes until you apply it.
+        Copies assigned to decks are always excluded; unassign a copy from its deck before routing it.
+        Every run starts with a preview; nothing changes until you apply it.
     </div>
 
     <form id="organizer-form" method="POST" action="{{ url_for('admin.inventory_organizer') }}">
@@ -130,9 +129,6 @@
                             {% for loc in locations %}<option value="{{ loc.location_id }}" {% if rule.get('target_location')|string == loc.location_id|string %}selected{% endif %}>{{ loc.name }}</option>{% endfor %}
                         </select>
                     </div>
-                    <div class="organizer-field organizer-field--wide">
-                        <label class="organizer-checkbox"><input type="checkbox" data-field="include_decks" {% if rule.get('include_decks') %}checked{% endif %}> Include copies assigned to decks</label>
-                    </div>
                 </div>
                 <div class="organizer-rule-note">A copy limit keeps the lowest inventory IDs and selects the rest. Limits group printings and finishes by Oracle card identity. “Copies matching this rule” counts after the filters above, so setting a location filter counts that location; “All copies” counts owned copies everywhere.</div>
             </section>
@@ -158,7 +154,6 @@
                 <div class="organizer-field"><label>Copy limit counts</label><select data-field="count_scope"><option value="matches">Copies matching this rule</option><option value="collection">All copies in the collection</option></select></div>
                 <div class="organizer-field"><label>Action</label><select data-field="action"><option value="move">Move to a location</option><option value="mark_tradeable" selected>Mark tradeable</option><option value="clear_tradeable">Remove tradeable mark</option><option value="move_mark_tradeable">Move and mark tradeable</option><option value="move_clear_tradeable">Move and remove tradeable mark</option></select></div>
                 <div class="organizer-field" data-destination-field hidden><label>Destination</label><select data-field="target_location"><option value="unassigned">Unassigned</option>{% for loc in locations %}<option value="{{ loc.location_id }}">{{ loc.name }}</option>{% endfor %}</select></div>
-                <div class="organizer-field organizer-field--wide"><label class="organizer-checkbox"><input type="checkbox" data-field="include_decks"> Include copies assigned to decks</label></div>
             </div>
             <div class="organizer-rule-note">A copy limit keeps the lowest inventory IDs and selects the rest. Limits group printings and finishes by Oracle card identity. “Copies matching this rule” counts after the filters above, so setting a location filter counts that location; “All copies” counts owned copies everywhere.</div>
         </section>
@@ -273,7 +268,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 count_scope: value('count_scope').value,
                 action: value('action').value,
                 target_location: value('target_location').value,
-                include_decks: value('include_decks').checked
             };
         });
         jsonInput.value = JSON.stringify(rules);

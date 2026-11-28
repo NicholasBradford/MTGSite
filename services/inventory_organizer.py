@@ -33,7 +33,6 @@ def normalize_rules(raw_rules, locations, finishes):
         count_scope = str(raw.get("count_scope", "matches"))
         action = str(raw.get("action", "mark_tradeable"))
         target_location = str(raw.get("target_location", ""))
-        include_decks = raw.get("include_decks") is True
         keep_raw = raw.get("keep_copies", "")
         keep_copies = None
 
@@ -95,7 +94,6 @@ def normalize_rules(raw_rules, locations, finishes):
             "tradeable": tradeable,
             "keep_copies": keep_copies,
             "count_scope": count_scope,
-            "include_decks": include_decks,
             "action": action,
             "target_location": target_location,
         })
@@ -148,8 +146,8 @@ def _where_for_rule(rule):
     elif rule["tradeable"] == "no":
         clauses.append("s.is_tradeable = 0")
 
-    if not rule["include_decks"]:
-        clauses.append("COALESCE(s.in_deck, 0) = 0 AND s.deck_id IS NULL")
+    # Deck assignments are protected, including against stale or hand-edited forms.
+    clauses.append("COALESCE(s.in_deck, 0) = 0 AND s.deck_id IS NULL")
 
     return " AND ".join(clauses), params
 
