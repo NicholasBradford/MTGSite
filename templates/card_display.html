@@ -308,6 +308,8 @@
                                     method="POST"
                                     onsubmit="return confirm('Remove this card from your wishlist?');"
                                 >
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="return_to" value="{{ url_for('trade_binder.wishlist') }}">
                                     <button
                                         type="submit"
                                         class="inventory-delete-btn"

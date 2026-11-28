@@ -120,6 +120,106 @@ def fetch_all_dicts(manager, query, params=()):
     return [dict(row) for row in rows]
 
 
+def ensure_market_price_pair_table(manager):
+    """Create the persistent price-pair cache and its dirty-state marker."""
+    manager.cursor.executescript("""
+        CREATE TABLE IF NOT EXISTS market_price_pairs (
+            scryfall_id TEXT PRIMARY KEY,
+            old_price_usd REAL,
+            new_price_usd REAL,
+            old_price_foil REAL,
+            new_price_foil REAL,
+            latest_scraped_at TEXT,
+            previous_scraped_at TEXT,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_market_price_pairs_latest
+            ON market_price_pairs(latest_scraped_at);
+        CREATE TABLE IF NOT EXISTS market_price_pair_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            dirty INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT OR IGNORE INTO market_price_pair_state (id, dirty) VALUES (1, 1);
+        CREATE TRIGGER IF NOT EXISTS trg_price_history_market_pairs_insert
+        AFTER INSERT ON price_history BEGIN
+            UPDATE market_price_pair_state
+            SET dirty = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_price_history_market_pairs_update
+        AFTER UPDATE ON price_history BEGIN
+            UPDATE market_price_pair_state
+            SET dirty = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_price_history_market_pairs_delete
+        AFTER DELETE ON price_history BEGIN
+            UPDATE market_price_pair_state
+            SET dirty = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 1;
+        END;
+    """)
+
+
+def refresh_market_price_pairs(manager):
+    """Rebuild latest and previous TCGCSV prices for the dashboard."""
+    ensure_market_price_pair_table(manager)
+    manager.cursor.execute("DELETE FROM market_price_pairs")
+    manager.cursor.execute("""
+        INSERT INTO market_price_pairs (
+            scryfall_id, old_price_usd, new_price_usd,
+            old_price_foil, new_price_foil, latest_scraped_at,
+            previous_scraped_at, updated_at
+        )
+        WITH RankedPrices AS (
+            SELECT
+                scryfall_id,
+                CAST(NULLIF(price_usd, '') AS REAL) AS price_usd,
+                CAST(NULLIF(price_foil, '') AS REAL) AS price_foil,
+                scraped_at,
+                ROW_NUMBER() OVER (
+                    PARTITION BY scryfall_id ORDER BY scraped_at DESC, price_id DESC
+                ) AS rn
+            FROM price_history
+            WHERE source = 'tcgcsv'
+        )
+        SELECT
+            curr.scryfall_id,
+            prev.price_usd,
+            curr.price_usd,
+            prev.price_foil,
+            curr.price_foil,
+            curr.scraped_at,
+            prev.scraped_at,
+            CURRENT_TIMESTAMP
+        FROM RankedPrices curr
+        LEFT JOIN RankedPrices prev
+            ON curr.scryfall_id = prev.scryfall_id AND prev.rn = 2
+        WHERE curr.rn = 1
+    """)
+    manager.cursor.execute("""
+        UPDATE market_price_pair_state
+        SET dirty = 0, updated_at = CURRENT_TIMESTAMP WHERE id = 1
+    """)
+    manager.commit()
+    row = manager.cursor.execute(
+        "SELECT COUNT(*) AS cached_count FROM market_price_pairs"
+    ).fetchone()
+    return row["cached_count"] if row else 0
+
+
+def ensure_market_price_pairs_ready(manager):
+    """Refresh once after any price_history write has invalidated the cache."""
+    ensure_market_price_pair_table(manager)
+    row = manager.cursor.execute(
+        "SELECT dirty FROM market_price_pair_state WHERE id = 1"
+    ).fetchone()
+    if row is None or row["dirty"]:
+        return refresh_market_price_pairs(manager)
+    row = manager.cursor.execute(
+        "SELECT COUNT(*) AS cached_count FROM market_price_pairs"
+    ).fetchone()
+    return row["cached_count"] if row else 0
+
+
 def money(value):
     if value is None:
         value = 0
@@ -167,16 +267,32 @@ def get_market_sort_sql(market_sort):
 def get_market_filter_sql(market_filter):
     """
     Returns a SQL fragment that can be safely appended to MarketRows queries.
-
-    Wishlist/decks/planeswalkers are accepted by the frontend now, but their
-    actual data joins should be added later once those schema relationships
-    are wired into the market helpers.
     """
     if market_filter == "tradeable":
         return "AND is_tradeable = 1"
 
     if market_filter == "owned":
         return "AND qty > 0"
+
+    if market_filter == "wishlist":
+        return """AND EXISTS (
+            SELECT 1 FROM wishlist w
+            WHERE w.scryfall_id = MarketRows.scryfall_id
+        )"""
+
+    if market_filter == "decks":
+        return """AND EXISTS (
+            SELECT 1 FROM edh_deck_cards edc
+            WHERE edc.scryfall_id = MarketRows.scryfall_id
+        )"""
+
+    if market_filter == "planeswalkers":
+        return """AND EXISTS (
+            SELECT 1
+            FROM card_printings pw_cp
+            JOIN planeswalker_tracker pw ON pw.oracle_id = pw_cp.oracle_id
+            WHERE pw_cp.scryfall_id = MarketRows.scryfall_id
+        )"""
 
     return ""
 
@@ -634,14 +750,6 @@ def get_price_quality_flags(manager, limit=24):
     foil_like_sql = FOIL_LIKE_FINISH_SQL.format(finish_column="i.finish")
 
     query = f"""
-        WITH PriceHistoryCounts AS (
-            SELECT
-                scryfall_id,
-                COUNT(*) AS price_history_count
-            FROM price_history
-            GROUP BY scryfall_id
-        )
-
         SELECT
             MIN(i.instance_id) AS instance_id,
             i.scryfall_id,
@@ -657,7 +765,11 @@ def get_price_quality_flags(manager, limit=24):
             cp.current_price,
             cp.current_price_foil,
 
-            COALESCE(phc.price_history_count, 0) AS price_history_count,
+            CASE
+                WHEN mpp.latest_scraped_at IS NULL THEN 0
+                WHEN mpp.previous_scraped_at IS NULL THEN 1
+                ELSE 2
+            END AS price_history_count,
 
             CASE
                 WHEN {foil_like_sql}
@@ -672,7 +784,7 @@ def get_price_quality_flags(manager, limit=24):
                     AND (cp.current_price IS NULL OR cp.current_price = '')
                 THEN 'Nonfoil copy missing price'
 
-                WHEN COALESCE(phc.price_history_count, 0) < 2
+                WHEN mpp.previous_scraped_at IS NULL
                 THEN 'Needs at least two price snapshots'
 
                 ELSE 'Review price data'
@@ -682,8 +794,8 @@ def get_price_quality_flags(manager, limit=24):
             ON i.scryfall_id = cp.scryfall_id
         LEFT JOIN card_definitions cd
             ON cp.oracle_id = cd.oracle_id
-        LEFT JOIN PriceHistoryCounts phc
-            ON i.scryfall_id = phc.scryfall_id
+        LEFT JOIN market_price_pairs mpp
+            ON i.scryfall_id = mpp.scryfall_id
         LEFT JOIN tcgplayer_price_overrides o
             ON i.scryfall_id = o.scryfall_id
             AND LOWER(REPLACE(i.finish, '_', ' ')) = LOWER(REPLACE(o.finish, '_', ' '))
@@ -696,7 +808,8 @@ def get_price_quality_flags(manager, limit=24):
             cd.name,
             cp.current_price,
             cp.current_price_foil,
-            phc.price_history_count
+            mpp.latest_scraped_at,
+            mpp.previous_scraped_at
         HAVING
             (
                 {foil_like_sql}
@@ -707,7 +820,7 @@ def get_price_quality_flags(manager, limit=24):
                 NOT ({foil_like_sql})
                 AND (cp.current_price IS NULL OR cp.current_price = '')
             )
-            OR COALESCE(phc.price_history_count, 0) < 2
+            OR mpp.previous_scraped_at IS NULL
         ORDER BY cd.name ASC
         LIMIT ?
     """
@@ -720,39 +833,8 @@ def get_price_quality_flags(manager, limit=24):
 # =========================================================
 
 PRICE_PAIR_CTE = """
-WITH RankedPrices AS (
-    SELECT
-        scryfall_id,
-        source,
-        CAST(NULLIF(price_usd, '') AS REAL) AS price_usd,
-        CAST(NULLIF(price_foil, '') AS REAL) AS price_foil,
-        scraped_at,
-        ROW_NUMBER() OVER (
-            PARTITION BY scryfall_id, source
-            ORDER BY scraped_at DESC
-        ) AS rn
-    FROM price_history
-    WHERE source = 'tcgcsv'
-),
-
-PricePairs AS (
-    SELECT
-        curr.scryfall_id,
-
-        prev.price_usd AS old_price_usd,
-        curr.price_usd AS new_price_usd,
-
-        prev.price_foil AS old_price_foil,
-        curr.price_foil AS new_price_foil,
-
-        curr.scraped_at AS latest_scraped_at,
-        prev.scraped_at AS previous_scraped_at
-    FROM RankedPrices curr
-    LEFT JOIN RankedPrices prev
-        ON curr.scryfall_id = prev.scryfall_id
-        AND curr.source = prev.source
-        AND prev.rn = 2
-    WHERE curr.rn = 1
+WITH PricePairs AS (
+    SELECT * FROM market_price_pairs
 ),
 
 InventoryGrouped AS (
@@ -822,8 +904,7 @@ def market_base_cte(manager, trailing_comma=False):
     """
     Return a CTE that resolves PricePairs/MarketRows.
 
-    When request-scoped temp cache tables are available, this avoids rerunning
-    the expensive price_history window query for every dashboard section.
+    Use request-scoped tables when available; otherwise use the persistent cache.
     """
     if getattr(manager, "_market_cache_ready", False):
         cte = """
@@ -844,40 +925,39 @@ MarketRows AS (
 
 
 def prepare_market_query_cache(manager):
-    """Build request-local temp tables used by market dashboard queries."""
+    """Build request-local tables for cards the Market dashboard actually tracks."""
+    ensure_market_price_pairs_ready(manager)
     manager.cursor.executescript("""
+        DROP TABLE IF EXISTS temp_market_tracked_ids;
         DROP TABLE IF EXISTS temp_market_price_pairs;
         DROP TABLE IF EXISTS temp_market_rows;
 
+        CREATE TEMP TABLE temp_market_tracked_ids AS
+        SELECT scryfall_id FROM inventory WHERE scryfall_id IS NOT NULL
+        UNION
+        SELECT scryfall_id FROM wishlist WHERE scryfall_id IS NOT NULL
+        UNION
+        SELECT scryfall_id FROM edh_deck_cards WHERE scryfall_id IS NOT NULL
+        UNION
+        SELECT cp.scryfall_id
+        FROM planeswalker_tracker p
+        JOIN card_printings cp ON cp.oracle_id = p.oracle_id
+        WHERE cp.scryfall_id IS NOT NULL;
+
+        CREATE UNIQUE INDEX idx_tmp_market_tracked_ids
+            ON temp_market_tracked_ids(scryfall_id);
+
         CREATE TEMP TABLE temp_market_price_pairs AS
-        WITH RankedPrices AS (
-            SELECT
-                scryfall_id,
-                source,
-                CAST(NULLIF(price_usd, '') AS REAL) AS price_usd,
-                CAST(NULLIF(price_foil, '') AS REAL) AS price_foil,
-                scraped_at,
-                ROW_NUMBER() OVER (
-                    PARTITION BY scryfall_id, source
-                    ORDER BY scraped_at DESC
-                ) AS rn
-            FROM price_history
-            WHERE source = 'tcgcsv'
-        )
         SELECT
-            curr.scryfall_id,
-            prev.price_usd AS old_price_usd,
-            curr.price_usd AS new_price_usd,
-            prev.price_foil AS old_price_foil,
-            curr.price_foil AS new_price_foil,
-            curr.scraped_at AS latest_scraped_at,
-            prev.scraped_at AS previous_scraped_at
-        FROM RankedPrices curr
-        LEFT JOIN RankedPrices prev
-            ON curr.scryfall_id = prev.scryfall_id
-            AND curr.source = prev.source
-            AND prev.rn = 2
-        WHERE curr.rn = 1;
+            pairs.scryfall_id,
+            pairs.old_price_usd,
+            pairs.new_price_usd,
+            pairs.old_price_foil,
+            pairs.new_price_foil,
+            pairs.latest_scraped_at,
+            pairs.previous_scraped_at
+        FROM temp_market_tracked_ids tracked
+        JOIN market_price_pairs pairs ON pairs.scryfall_id = tracked.scryfall_id;
 
         CREATE INDEX IF NOT EXISTS idx_tmp_market_price_pairs_scryfall
             ON temp_market_price_pairs(scryfall_id);
@@ -1111,8 +1191,10 @@ def get_market_movers(
 def get_trade_alerts(
     manager,
     limit=MARKET_TRADE_ALERT_LIMIT,
-    market_sort="owned_impact"
+    market_sort="owned_impact",
+    market_filter="all",
 ):
+    filter_sql = get_market_filter_sql(market_filter)
     sort_sql = get_market_sort_sql(market_sort)
     cte_sql = market_base_cte(manager)
 
@@ -1166,6 +1248,7 @@ def get_trade_alerts(
                 ABS(new_price - old_price) >= ?
                 OR ABS(((new_price - old_price) / old_price) * 100) >= ?
             )
+            {filter_sql}
         ORDER BY {sort_sql}
         LIMIT ?
     """
@@ -1267,6 +1350,7 @@ def get_market_opportunities(
             manager,
             limit=12,
             market_sort=market_sort,
+            market_filter=market_filter,
         )
 
     if missing_count is None:
@@ -1396,6 +1480,7 @@ def get_deferred_market_sections(
     manager,
     section_visibility,
     market_sort,
+    market_filter="all",
     trade_alerts=None,
 ):
     wishlist_drops = []
@@ -1428,6 +1513,7 @@ def get_deferred_market_sections(
             trade_alerts = get_trade_alerts(
                 manager,
                 market_sort=market_sort,
+                market_filter=market_filter,
             )
 
         surplus_alerts = get_surplus_market_alerts(
@@ -1492,6 +1578,7 @@ def market_dashboard():
         trade_alerts = get_trade_alerts(
             manager,
             market_sort=market_sort,
+            market_filter=market_filter,
         )
 
         opportunities = get_market_opportunities(
@@ -1519,6 +1606,7 @@ def market_dashboard():
                 manager,
                 section_visibility=section_visibility,
                 market_sort=market_sort,
+                market_filter=market_filter,
                 trade_alerts=trade_alerts,
             )
 
@@ -1573,6 +1661,7 @@ def market_dashboard_deferred_sections():
             manager,
             section_visibility=section_visibility,
             market_sort=market_sort,
+            market_filter=market_filter,
         )
 
         return render_template(
@@ -1616,7 +1705,17 @@ def update_prices():
         else:
             yield sse_message(7, refresh_result.get("message", "Using newest existing local CSV."))
 
-        current_snapshot_path = resolve_local_price_snapshot_path()
+        # We already attempted the date-specific refresh above. Do not invoke
+        # the refresh helper a second time while resolving the snapshot.
+        current_snapshot_path = resolve_local_price_snapshot_path(refresh_if_due=False)
+
+        try:
+            manager.ensure_local_price_sidecar_index(snapshot_path=current_snapshot_path)
+            yield sse_message(8, "Local TCGCSV sidecar index is ready.")
+        except Exception:
+            # CSV streaming remains available if the optional local index cannot be built.
+            yield sse_message(8, "Proceeding without local sidecar index warmup.")
+
         tcgcsv_price_date = get_price_date_for_snapshot(current_snapshot_path)
         tcgcsv_timestamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
@@ -1650,13 +1749,23 @@ def update_prices():
             f"Preparing local TCGCSV group lookup for {total_cards} local card targets..."
         )
 
-        grouped_targets = get_grouped_local_price_targets(
-            manager,
-            session,
-            local_rows,
-            allow_remote_group_lookup=False,
-            snapshot_path=current_snapshot_path,
-        )
+        try:
+            grouped_targets = get_grouped_local_price_targets(
+                manager,
+                session,
+                local_rows,
+                allow_remote_group_lookup=False,
+                snapshot_path=current_snapshot_path,
+            )
+        except Exception as group_error:
+            manager.log_update(
+                task_name="TCGCSV Price Sync",
+                cards_updated=0,
+                status="Error",
+                message=f"Failed to group price targets: {str(group_error)}"
+            )
+            yield sse_message(100, f"Failed to group price targets: {group_error}")
+            return
 
         if not grouped_targets:
             manager.log_update(
@@ -1680,67 +1789,98 @@ def update_prices():
         )
 
         for group_index, (group_id, targets_by_scryfall_id) in enumerate(group_items, start=1):
-            prices = get_tcgcsv_prices_for_group_with_fallback(
-                session,
-                group_id,
-                data_source=TCGCSV_SOURCE_LOCAL_ONLY,
-                snapshot_path=current_snapshot_path,
-            )
-
-            if not prices:
-                yield sse_message(
-                    int(20 + (group_index / total_groups) * 78),
-                    f"Skipped group {group_id}; no local prices found."
+            try:
+                prices = get_tcgcsv_prices_for_group_with_fallback(
+                    session,
+                    group_id,
+                    data_source=TCGCSV_SOURCE_LOCAL_ONLY,
+                    snapshot_path=current_snapshot_path,
                 )
-                time.sleep(TCGCSV_RATE_LIMIT_DELAY)
-                continue
 
-            prices_by_product_id = build_prices_by_product_id(prices)
-
-            for target in targets_by_scryfall_id.values():
-                scryfall_id = target["scryfall_id"]
-                nonfoil_price, foil_price = prices_for_target(target, prices_by_product_id)
-
-                if nonfoil_price is None and foil_price is None:
-                    missing_count += 1
+                if not prices:
+                    yield sse_message(
+                        int(20 + (group_index / total_groups) * 78),
+                        f"Skipped group {group_id}; no local prices found."
+                    )
+                    time.sleep(TCGCSV_RATE_LIMIT_DELAY)
                     continue
 
-                manager.cursor.execute("""
-                    UPDATE card_printings
-                    SET current_price = COALESCE(?, current_price),
-                        current_price_foil = COALESCE(?, current_price_foil),
-                        tcgcsv_last_price_sync = ?
-                    WHERE scryfall_id = ?
-                """, (nonfoil_price, foil_price, tcgcsv_timestamp, scryfall_id))
-
-                manager.cursor.execute("""
-                    INSERT INTO price_history (
-                        scryfall_id,
-                        price_usd,
-                        price_foil,
-                        scraped_at,
-                        source
+                prices_by_product_id = build_prices_by_product_id(prices)
+                
+                if not prices_by_product_id:
+                    yield sse_message(
+                        int(20 + (group_index / total_groups) * 78),
+                        f"Group {group_id}: prices loaded but build_prices_by_product_id returned empty dict. "
+                        f"Fetched {len(prices)} price rows."
                     )
-                    VALUES (?, ?, ?, ?, ?)
-                """, (
-                    scryfall_id,
-                    nonfoil_price,
-                    foil_price,
-                    tcgcsv_price_date,
-                    "tcgcsv",
-                ))
+                    time.sleep(TCGCSV_RATE_LIMIT_DELAY)
+                    continue
 
-                updated_count += 1
-                updated_scryfall_ids.add(scryfall_id)
+                group_updated = 0
+                group_missing = 0
 
-            manager.commit()
+                for target in targets_by_scryfall_id.values():
+                    scryfall_id = target["scryfall_id"]
+                    nonfoil_price, foil_price = prices_for_target(target, prices_by_product_id)
 
-            yield sse_message(
-                int(20 + (group_index / total_groups) * 78),
-                f"Processed {group_index}/{total_groups} local TCGCSV groups."
-            )
+                    if nonfoil_price is None and foil_price is None:
+                        group_missing += 1
+                        missing_count += 1
+                        continue
 
-            time.sleep(TCGCSV_RATE_LIMIT_DELAY)
+                    update_cursor = manager.cursor.execute("""
+                        UPDATE card_printings
+                        SET current_price = COALESCE(?, current_price),
+                            current_price_foil = COALESCE(?, current_price_foil),
+                            tcgcsv_last_price_sync = ?
+                        WHERE scryfall_id = ?
+                    """, (nonfoil_price, foil_price, tcgcsv_timestamp, scryfall_id))
+
+                    rows_updated = manager.cursor.rowcount
+
+                    manager.cursor.execute("""
+                        INSERT INTO price_history (
+                            scryfall_id,
+                            price_usd,
+                            price_foil,
+                            scraped_at,
+                            source
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                    """, (
+                        scryfall_id,
+                        nonfoil_price,
+                        foil_price,
+                        tcgcsv_price_date,
+                        "tcgcsv",
+                    ))
+
+                    group_updated += 1
+                    updated_count += 1
+                    updated_scryfall_ids.add(scryfall_id)
+
+                manager.commit()
+
+                yield sse_message(
+                    int(20 + (group_index / total_groups) * 78),
+                    f"Processed group {group_id}: {group_updated} updated, {group_missing} missing prices. "
+                    f"({group_index}/{total_groups} groups)"
+                )
+
+                time.sleep(TCGCSV_RATE_LIMIT_DELAY)
+            
+            except Exception as group_error:
+                yield sse_message(
+                    int(20 + (group_index / total_groups) * 78),
+                    f"ERROR in group {group_id}: {str(group_error)[:100]}"
+                )
+                manager.log_update(
+                    task_name="TCGCSV Price Sync",
+                    cards_updated=updated_count,
+                    status="Error",
+                    message=f"Error processing group {group_id}: {str(group_error)}"
+                )
+                raise
 
         backfilled_count = 0
 
@@ -1755,25 +1895,33 @@ def update_prices():
             )
             manager.commit()
 
+        yield sse_message(98, "Rebuilding Market dashboard price cache...")
+        market_pair_count = refresh_market_price_pairs(manager)
+
+        sync_status = "Success" if updated_count else "Warning"
+        refresh_message = refresh_result.get("message", "No additional snapshot detail.")
+        if updated_count:
+            completion_message = (
+                f"TCGCSV sync complete. Updated {updated_count} cards from local CSV date "
+                f"{tcgcsv_price_date}. Backfilled {backfilled_count} prior rows. "
+                f"Cached {market_pair_count} price pairs. Missing prices for {missing_count} cards. "
+                f"Snapshot check: {refresh_message}"
+            )
+        else:
+            completion_message = (
+                f"TCGCSV sync finished without updating any card prices from local CSV date "
+                f"{tcgcsv_price_date}. Missing prices for {missing_count} cards. "
+                f"Cached {market_pair_count} price pairs. Snapshot check: {refresh_message}"
+            )
+
         manager.log_update(
             task_name="TCGCSV Price Sync",
             cards_updated=updated_count,
-            status="Success",
-            message=(
-                f"Updated {updated_count} cards from local CSV date {tcgcsv_price_date}. "
-                f"Backfilled {backfilled_count} prior history rows. "
-                f"Missing prices for {missing_count} cards."
-            )
+            status=sync_status,
+            message=completion_message,
         )
 
-        yield sse_message(
-            100,
-            (
-                f"TCGCSV sync complete. Updated {updated_count} cards from local CSV date "
-                f"{tcgcsv_price_date}. Backfilled {backfilled_count} prior rows. "
-                f"Missing prices for {missing_count} cards."
-            )
-        )
+        yield sse_message(100, completion_message)
 
     except Exception as error:
         manager.log_update(

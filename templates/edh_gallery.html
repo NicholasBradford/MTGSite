@@ -60,6 +60,138 @@
         line-height: 1.55;
     }
 
+    .edh-page-tabs {
+        display: flex;
+        gap: 8px;
+        margin: 0 0 22px;
+        border-bottom: 1px solid rgba(255, 202, 40, 0.16);
+    }
+
+    .edh-page-tab {
+        display: inline-flex;
+        padding: 11px 16px;
+        border-bottom: 2px solid transparent;
+        color: #bdb5a3;
+        font-weight: 700;
+        text-decoration: none;
+    }
+
+    .edh-page-tab:hover,
+    .edh-page-tab.is-active {
+        border-bottom-color: #ffca28;
+        color: #ffdf73;
+    }
+
+    .identity-board-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        margin-bottom: 16px;
+        color: #c8c1ad;
+    }
+
+    .identity-board-heading strong {
+        color: #f4f1e8;
+        font-size: 1.15rem;
+    }
+
+    .identity-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+        gap: 12px;
+    }
+
+    .identity-slot {
+        min-height: 130px;
+        padding: 15px;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(35, 35, 39, 0.96), rgba(17, 17, 20, 0.98));
+    }
+
+    .identity-slot.is-filled {
+        border-color: rgba(255, 202, 40, 0.28);
+    }
+
+    .identity-slot-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+
+    .identity-slot-label {
+        color: #f3efe3;
+        font-weight: 800;
+    }
+
+    .identity-slot-code {
+        padding: 3px 8px;
+        border: 1px solid rgba(255, 202, 40, 0.24);
+        border-radius: 999px;
+        color: #ffdf73;
+        font-size: 0.76rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+    }
+
+    .identity-slot-deck + .identity-slot-deck {
+        margin-top: 9px;
+        padding-top: 9px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .identity-slot-deck a {
+        display: block;
+        color: #f4f1e8;
+        font-weight: 700;
+        text-decoration: none;
+    }
+
+    .identity-slot-deck a:hover {
+        color: #ffdf73;
+    }
+
+    .identity-slot-deck-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .build-phase-indicator {
+        display: inline-flex;
+        flex: 0 0 auto;
+        min-width: 30px;
+        height: 24px;
+        align-items: center;
+        justify-content: center;
+        padding: 0 7px;
+        border: 1px solid currentColor;
+        border-radius: 999px;
+        font-size: 0.68rem;
+        font-weight: 900;
+        letter-spacing: 0.04em;
+        line-height: 1;
+    }
+
+    .build-phase-indicator.phase-open { color: #d1d5db; background: #374151; }
+    .build-phase-indicator.phase-assigned { color: #e5e7eb; background: #4b5563; }
+    .build-phase-indicator.phase-brewing { color: #bfdbfe; background: #1d4ed8; }
+    .build-phase-indicator.phase-designed { color: #e9d5ff; background: #7e22ce; }
+    .build-phase-indicator.phase-building { color: #422006; background: #facc15; }
+    .build-phase-indicator.phase-goldfishing { color: #083344; background: #22d3ee; }
+    .build-phase-indicator.phase-playtest { color: #431407; background: #fb923c; }
+    .build-phase-indicator.phase-active { color: #052e16; background: #4ade80; }
+
+    .identity-slot-deck span,
+    .identity-slot-empty {
+        color: #a9a394;
+        font-size: 0.82rem;
+    }
+
     .deck-gallery-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
@@ -190,6 +322,9 @@
         margin-top: 10px;
     }
 
+    .edh-hero .btn.btn-primary{display:inline-flex;align-items:center;margin-top:1rem;padding:.72rem 1.15rem;border:1px solid #ffe58a;border-radius:999px;background:linear-gradient(135deg,#ffe58a,#ffca28);color:#1b1b1d;font-weight:800;text-decoration:none;box-shadow:0 6px 18px #0006;transition:transform .2s ease,box-shadow .2s ease}
+    .edh-hero .btn.btn-primary:hover{transform:translateY(-2px);box-shadow:0 10px 24px #0008}
+
     @media (max-width: 600px) {
         .edh-gallery-page {
             padding: 20px 14px 40px;
@@ -214,10 +349,59 @@
         <p class="edh-kicker">Commander Deck Gallery</p>
         <h1 class="edh-title">The Barracks</h1>
         <p class="edh-subtitle">
-            Select a commander to view deck inventory, card stats, and collection details.
+            Browse your Commander decks and the cards you own for each list.
         </p>
+        {% if current_user.is_authenticated and current_user.role == 'admin' %}
+        <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Add Commander Deck</a>
+        {% endif %}
     </section>
 
+    <nav class="edh-page-tabs" aria-label="Commander views">
+        <a class="edh-page-tab {{ 'is-active' if gallery_view == 'decks' else '' }}"
+           href="{{ url_for('edh.edh_gallery') }}">Deck Gallery</a>
+        <a class="edh-page-tab {{ 'is-active' if gallery_view == 'identities' else '' }}"
+           href="{{ url_for('edh.edh_gallery', view='identities') }}">32 Deck Challenge</a>
+    </nav>
+
+    {% if gallery_view == 'identities' %}
+    <section aria-label=""32 color identity" tracker">
+        <div class="identity-board-heading">
+            <strong>{{ filled_identity_count }}/32 identities have a decklist on this site</strong>
+            <span>Ordered by color count, then WUBRG.</span>
+        </div>
+        <div class="identity-grid">
+            {% for slot in identity_slots %}
+            <article class="identity-slot {{ 'is-filled' if slot.decks else '' }}">
+                <div class="identity-slot-header">
+                    <span class="identity-slot-label">{{ slot.label }}</span>
+                    <span class="identity-slot-code">{{ slot.code }}</span>
+                </div>
+                {% if slot.decks %}
+                    {% for deck in slot.decks %}
+                    <div class="identity-slot-deck">
+                        <div class="identity-slot-deck-heading">
+                            <a href="{{ url_for('edh.edh_view', deck_name=deck.deck_name) }}">{{ deck.deck_name }}</a>
+                            {% if current_user.is_authenticated and current_user.role == 'admin' %}
+                                {% set phase = deck.build_phase or 'Open' %}
+                                <span class="build-phase-indicator phase-{{ phase|lower|replace(' ', '-') }}"
+                                      title="{{ phase }}"
+                                      aria-label="Build phase: {{ phase }}">{{ phase_codes[phase] }}</span>
+                            {% endif %}
+                        </div>
+                        <span>{{ deck.commander_name }}</span>
+                    </div>
+                    {% endfor %}
+                {% else %}
+                    {% if current_user.is_authenticated and current_user.role == 'admin' %}
+                        <span class="build-phase-indicator phase-open" title="Open" aria-label="Build phase: Open">OP</span>
+                    {% endif %}
+                    <span class="identity-slot-empty">No decklist cataloged</span>
+                {% endif %}
+            </article>
+            {% endfor %}
+        </div>
+    </section>
+    {% else %}
     {% if decks %}
     <div class="deck-gallery-grid">
         {% for deck in decks %}
@@ -244,10 +428,11 @@
     {% else %}
     <div class="admin-card empty-gallery-message">
         <h3 class="text-muted">No decks found.</h3>
-        <p>Head over to the import page to add your first EDH deck.</p>
-        <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Import Deck</a>
+        <p>Add the commander first; its color identity will be filled from Scryfall. You can upload the decklist from the new deck's page.</p>
+        <a href="{{ url_for('edh.import_deck') }}" class="btn btn-primary">Add Commander Deck</a>
     </div>
+    {% endif %}
     {% endif %}
 
 </div>
-{% endblock %} 
+{% endblock %}

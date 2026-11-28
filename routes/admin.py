@@ -1,9 +1,16 @@
 import os, datetime, time, requests, json
-from flask import Blueprint, Response, request, flash, redirect, url_for, render_template, abort, jsonify
+from flask import Blueprint, Response, request, flash, redirect, url_for, render_template, abort, jsonify, current_app
 from functools import wraps
 import ScryfallFetcher
 from flask_login import login_required, current_user
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from db.db_manager import get_db
+from services.inventory_organizer import (
+    InventoryRuleError,
+    build_inventory_plan,
+    normalize_rules,
+)
+from update_planeswalkers import add_new_planeswalkers_to_tracker
 try:
     from services.tcgcsv_prices import (
         resolve_local_price_snapshot_path,
@@ -93,6 +100,158 @@ def manage_locations():
     locations = manager.cursor.execute(query).fetchall()
     manager.close()
     return render_template("manage_locations.html", locations=locations)
+
+
+def _inventory_organizer_page(manager, rules=None, plan=None, preview_token=None, error=None):
+    locations = manager.cursor.execute(
+        "SELECT location_id, name FROM locations ORDER BY LOWER(name)"
+    ).fetchall()
+    finishes = [row[0] for row in manager.cursor.execute(
+        "SELECT DISTINCT finish FROM inventory WHERE finish IS NOT NULL AND TRIM(finish) != '' ORDER BY LOWER(finish)"
+    ).fetchall()]
+    return render_template(
+        "inventory_organizer.html",
+        locations=locations,
+        finishes=finishes,
+        rules=rules or [{}],
+        plan=plan,
+        preview_token=preview_token,
+        organizer_error=error,
+    )
+
+
+def _inventory_organizer_signer():
+    return URLSafeTimedSerializer(
+        current_app.secret_key,
+        salt="inventory-organizer-preview-v1",
+    )
+
+
+@admin_bp.route('/admin/inventory-organizer', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def inventory_organizer():
+    manager = get_db()
+
+    if request.method == 'GET':
+        return _inventory_organizer_page(manager)
+
+    rules_data = []
+    try:
+        submitted_rules = request.form.get("rules_json", "")
+        if not submitted_rules:
+            raise InventoryRuleError(
+                "Rule data was not submitted. Reload the organizer page and try again."
+            )
+        try:
+            rules_data = json.loads(submitted_rules)
+        except json.JSONDecodeError as exc:
+            raise InventoryRuleError(
+                "The submitted rules could not be read. Reload the organizer page and try again."
+            ) from exc
+
+        locations = manager.cursor.execute(
+            "SELECT location_id, name FROM locations"
+        ).fetchall()
+        finishes = [row[0] for row in manager.cursor.execute(
+            "SELECT DISTINCT finish FROM inventory "
+            "WHERE finish IS NOT NULL AND TRIM(finish) != ''"
+        ).fetchall()]
+
+        rules = normalize_rules(rules_data, locations, finishes)
+        plan = build_inventory_plan(manager.cursor, rules)
+
+        token = None
+        if plan["change_count"]:
+            token = _inventory_organizer_signer().dumps({
+                "rules": rules,
+                "digest": plan["digest"],
+            })
+
+        return _inventory_organizer_page(
+            manager,
+            rules=rules,
+            plan=plan,
+            preview_token=token,
+        )
+    except InventoryRuleError as exc:
+        display_rules = rules_data if isinstance(rules_data, list) and rules_data else [{}]
+        return _inventory_organizer_page(
+            manager,
+            rules=display_rules,
+            error=str(exc),
+        )
+
+
+@admin_bp.route('/admin/inventory-organizer/apply', methods=['POST'])
+@login_required
+@admin_required
+def apply_inventory_organizer_plan():
+    manager = get_db()
+    token = request.form.get("preview_token", "")
+
+    try:
+        payload = _inventory_organizer_signer().loads(token, max_age=1800)
+        locations = manager.cursor.execute(
+            "SELECT location_id, name FROM locations"
+        ).fetchall()
+        finishes = [row[0] for row in manager.cursor.execute(
+            "SELECT DISTINCT finish FROM inventory "
+            "WHERE finish IS NOT NULL AND TRIM(finish) != ''"
+        ).fetchall()]
+        rules = normalize_rules(payload.get("rules"), locations, finishes)
+
+        manager.conn.execute("BEGIN IMMEDIATE")
+        plan = build_inventory_plan(manager.cursor, rules)
+
+        if plan["digest"] != payload.get("digest"):
+            manager.conn.rollback()
+            flash(
+                "The collection changed after the preview. "
+                "Review a fresh preview before applying.",
+                "error",
+            )
+            return redirect(url_for('admin.inventory_organizer'))
+
+        for change in plan["changes"]:
+            manager.cursor.execute("""
+                UPDATE inventory
+                SET location_id = ?, is_tradeable = ?
+                WHERE instance_id = ?
+                  AND location_id IS ?
+                  AND COALESCE(is_tradeable, 0) = ?
+            """, (
+                change["new_location_id"],
+                change["new_tradeable"],
+                change["instance_id"],
+                change["old_location_id"],
+                change["old_tradeable"],
+            ))
+            if manager.cursor.rowcount != 1:
+                manager.conn.rollback()
+                flash(
+                    "A card changed while the plan was being applied. "
+                    "Nothing was changed; preview again.",
+                    "error",
+                )
+                return redirect(url_for('admin.inventory_organizer'))
+
+        manager.commit()
+        flash(f"Organizer updated {plan['change_count']} card copies.", "success")
+        return redirect(url_for('admin.inventory_organizer'))
+
+    except SignatureExpired:
+        manager.conn.rollback()
+        flash("That preview expired. Build a new preview before applying.", "error")
+    except (BadSignature, InventoryRuleError, TypeError, ValueError) as exc:
+        manager.conn.rollback()
+        flash(f"Could not apply that preview: {exc}", "error")
+    except Exception:
+        manager.conn.rollback()
+        current_app.logger.exception("Inventory organizer apply failed")
+        flash("The organizer could not apply the plan. No changes were saved.", "error")
+
+    return redirect(url_for('admin.inventory_organizer'))
 
 def _fetch_scalar(manager, query, params=(), default=0):
     # Return a single scalar value without letting optional dashboard queries break the page.
@@ -562,6 +721,37 @@ def admin_dashboard():
                            tcgcsv_snapshot_health=tcgcsv_snapshot_health,
                            attention_items=attention_items)
 
+
+@admin_bp.route('/admin/planeswalkers/update', methods=['POST'])
+@login_required
+@admin_required
+def update_planeswalker_tracker():
+    manager = get_db()
+    try:
+        result = add_new_planeswalkers_to_tracker(manager)
+        added_count = result["added_count"]
+        image_failures = result["image_failures"]
+
+        if added_count:
+            message = f"Added {added_count} new planeswalker(s) from Scryfall."
+            category = "success"
+        else:
+            message = (
+                f"Scryfall check complete ({result['scanned_count']} planeswalkers checked). "
+                "No new planeswalkers need tracking."
+            )
+            category = "info"
+
+        if image_failures:
+            message += f" Images could not be saved for {len(image_failures)} card(s)."
+            category = "warning"
+
+        flash(message, category)
+    except Exception as error:
+        manager.conn.rollback()
+        flash(f"Planeswalker update failed: {error}", "error")
+    return redirect(url_for("admin.admin"))
+
 @admin_bp.route('/api/manage_trade', methods=['POST'])
 @login_required
 @admin_required
@@ -716,6 +906,7 @@ def wishlist_add():
 @admin_required
 def delete_wish(wish_id):
     manager = get_db()
+    return_to = request.form.get('return_to')
     try:
        
         manager.cursor.execute("DELETE FROM wishlist WHERE wish_id = ?", (wish_id,))
@@ -726,5 +917,9 @@ def delete_wish(wish_id):
         print(f"Error deleting card or cleaning up set: {e}")
     finally:
         manager.close()
-    
+
+    # Only allow known local destinations; forms elsewhere keep the legacy
+    # admin wishlist destination when no return target is supplied.
+    if return_to == url_for('trade_binder.wishlist'):
+        return redirect(return_to)
     return redirect(url_for('.wishlist_add'))

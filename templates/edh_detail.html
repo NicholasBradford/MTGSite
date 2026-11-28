@@ -53,18 +53,49 @@
         font-size: 1.02rem;
     }
 
-    .bar {
+    .deck-phase-form {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 9px;
+        margin-top: 15px;
         position: relative;
-        flex: 1;
-        min-height: 4px;
-        border-radius: 6px 6px 2px 2px;
-        background: linear-gradient(180deg, #38d5e8, #167d93);
-        box-shadow: 0 0 12px rgba(23, 162, 184, 0.22);
-        transition: height 0.3s ease, filter 0.2s ease;
+        z-index: 1;
     }
 
-    .bar:hover {
-        filter: brightness(1.16);
+    .deck-phase-form label {
+        color: #c8c1ad;
+        font-size: 0.9rem;
+        font-weight: 700;
+    }
+
+    .deck-phase-form select {
+        min-width: 170px;
+        padding: 9px 12px;
+        border: 1px solid rgba(255, 202, 40, 0.35);
+        border-radius: 9px;
+        background: #171719;
+        color: #f4f1e8;
+    }
+
+    .deck-notices {
+        display: grid;
+        gap: 8px;
+        margin: 0 0 18px;
+    }
+
+    .deck-notice {
+        padding: 11px 14px;
+        border: 1px solid rgba(255, 202, 40, 0.28);
+        border-radius: 10px;
+        background: rgba(255, 202, 40, 0.08);
+        color: #f4e6b4;
+    }
+
+    .deck-notice.error {
+        border-color: rgba(255, 100, 100, 0.35);
+        background: rgba(120, 24, 24, 0.2);
+        color: #ffd0d0;
     }
 
     .category-header {
@@ -401,6 +432,18 @@
         gap: 10px;
     }
 
+    .decklist-upload-form {
+        display: grid;
+        gap: 9px;
+    }
+
+    .decklist-upload-help {
+        margin: 0;
+        color: #a9a394;
+        font-size: 0.78rem;
+        line-height: 1.45;
+    }
+
     .deck-input {
         min-width: 0;
         flex: 1;
@@ -417,28 +460,6 @@
     .deck-input:focus {
         border-color: rgba(255, 202, 40, 0.75);
         box-shadow: 0 0 0 3px rgba(255, 202, 40, 0.12);
-    }
-
-    .mana-curve-graph {
-        display: flex;
-        align-items: flex-end;
-        height: 95px;
-        gap: 7px;
-        margin-top: 10px;
-        padding: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
-        background:
-            linear-gradient(180deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.36));
-    }
-
-    .mana-curve-labels {
-        display: flex;
-        justify-content: space-between;
-        padding: 7px 12px 0;
-        color: #8f8f8f;
-        font-size: 0.78rem;
-        font-weight: 700;
     }
 
     .commander-sidebar-admin {
@@ -492,17 +513,6 @@
     .commander-sidebar-admin .vault-btn.submit-add {
         min-width: 48px;
         padding: 0 11px;
-    }
-
-    .commander-sidebar-admin .mana-curve-graph {
-        height: 78px;
-        padding: 8px;
-        margin-top: 8px;
-    }
-
-    .commander-sidebar-admin .mana-curve-labels {
-        padding: 5px 10px 0;
-        font-size: 0.7rem;
     }
 
     /* JS-balanced deck columns */
@@ -585,6 +595,10 @@
             flex-direction: column;
         }
 
+        .decklist-upload-form .vault-btn {
+            width: 100%;
+        }
+
         .vault-btn.submit-add {
             min-height: 36px;
         }
@@ -608,7 +622,29 @@
         <p class="deck-kicker">Commander Loadout</p>
         <h1 class="deck-title">{{ deck['deck_name'] }}</h1>
         <p class="deck-subtitle">{{ deck['commander_name'] }} · {{ deck['color_identity'] }}</p>
+        {% if current_user.is_authenticated and current_user.role == 'admin' %}
+        <form class="deck-phase-form" action="{{ url_for('edh.update_deck_build_phase', deck_id=deck['deck_id']) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="build-phase">32 Deck Challenge phase</label>
+            <select id="build-phase" name="build_phase">
+                {% for phase in build_phases %}
+                <option value="{{ phase }}" {% if deck['build_phase'] == phase %}selected{% endif %}>{{ phase }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="site-button site-button--accent">Save</button>
+        </form>
+        {% endif %}
     </section>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="deck-notices" aria-live="polite">
+        {% for category, message in messages %}
+        <div class="deck-notice {{ category }}" role="status">{{ message }}</div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
 
     <div class="deck-container">
         <aside class="commander-sidebar {% if current_user.is_authenticated and current_user.role == 'admin' %}commander-sidebar-admin{% endif %}">
@@ -650,32 +686,25 @@
                     </form>
                 </div>
             </div>
-            {% endif %}
 
             <div class="vault-panel">
                 <div class="vault-panel-inner">
-                    <h3 class="panel-heading">Mana Curve</h3>
-
-                    <div class="mana-curve-graph">
-                        {% for cost, percentage in mana_curve.items() %}
-                        <div class="bar"
-                             style="height: {{ percentage }}%;"
-                             title="CMC {{ cost }}: {{ percentage|round(1) }}%">
-                        </div>
-                        {% endfor %}
-                    </div>
-
-                    <div class="mana-curve-labels">
-                        <span>0</span>
-                        <span>1</span>
-                        <span>2</span>
-                        <span>3</span>
-                        <span>4</span>
-                        <span>5</span>
-                        <span>6+</span>
-                    </div>
+                    <h3 class="panel-heading">{{ 'Upload Decklist' if not cards else 'Update Decklist' }}</h3>
+                    <form action="{{ url_for('edh.replace_decklist', deck_id=deck['deck_id']) }}"
+                          method="POST"
+                          enctype="multipart/form-data"
+                          class="decklist-upload-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="file" name="file" accept=".txt,text/plain" required>
+                        <p class="decklist-upload-help">
+                            Upload a plain text list. Cards are resolved before the current list is replaced.
+                            If any card cannot be resolved, the current list stays as it is.
+                        </p>
+                        <button type="submit" class="vault-btn add">{{ 'Upload Decklist' if not cards else 'Replace Decklist' }}</button>
+                    </form>
                 </div>
             </div>
+            {% endif %}
 
         </aside>
 

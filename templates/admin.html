@@ -6,6 +6,12 @@
     <h1>Admin Control Panel</h1>
     <p>Manage your collection, update infrastructure, and track market shifts.</p>
 </div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+        <div class="admin-flash admin-flash--{{ category }}" role="status">{{ message }}</div>
+    {% endfor %}
+{% endwith %}
     
 <div class="admin-menu-grid">
     <div class="admin-menu-card card-dashboard">
@@ -14,6 +20,17 @@
             <p>View high-level collection statistics, process active trade requests, and monitor site health.</p>
         </div>
         <a href="/admin/dashboard" class="admin-menu-button">Open Dashboard</a>
+    </div>
+
+    <div class="admin-menu-card card-automation">
+        <form class="admin-sorter-form" action="{{ url_for('admin.update_planeswalker_tracker') }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div>
+                <h3><i class="fas fa-wand-magic-sparkles admin-menu-icon admin-menu-icon--automation"></i> Planeswalker Tracker</h3>
+                <p>Check Scryfall for new paper planeswalkers and add any missing cards to your tracker.</p>
+            </div>
+            <button type="submit" class="admin-menu-button">Check for New Planeswalkers</button>
+        </form>
     </div>
 
     <div class="admin-menu-card card-locations">
@@ -30,6 +47,14 @@
             <p>Upload CSV files to update Master Sets or import large chunks of inventory simultaneously.</p>
         </div>
         <a href="/add/inventory/bulk" class="admin-menu-button">Start Import</a>
+    </div>
+
+    <div class="admin-menu-card card-locations">
+        <div>
+            <h3><i class="fas fa-filter admin-menu-icon admin-menu-icon--locations"></i> Inventory Organizer</h3>
+            <p>Build ordered rules to route copies across your collection, apply copy limits, and mark cards tradeable.</p>
+        </div>
+        <a href="{{ url_for('admin.inventory_organizer') }}" class="admin-menu-button">Organize Inventory</a>
     </div>
 
     <div class="admin-menu-card card-manual">

@@ -10,8 +10,8 @@ collection_bp = Blueprint('collection', __name__)
 def planeswalker_collection():
     name_query = request.args.get('name_query', '').strip().lower()
 
-    page = request.args.get('page', 1, type=int)
-    per_page = 50 
+    page = max(1, request.args.get('page', 1, type=int) or 1)
+    per_page = 12
     offset = (page - 1) * per_page
 
     manager = get_db()
@@ -48,7 +48,9 @@ def planeswalker_collection():
         
     count_query = f"SELECT COUNT(pt.oracle_id) {base_query}"
     total_items = manager.cursor.execute(count_query, params).fetchone()[0]
-    total_pages = (total_items + per_page - 1) // per_page
+    total_pages = max(1, (total_items + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
     
     main_query = f'''
         SELECT 

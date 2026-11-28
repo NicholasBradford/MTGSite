@@ -1,4 +1,5 @@
 import sqlite3, os, re, time, requests, tempfile
+from itertools import combinations
 from flask import Blueprint, render_template, request, abort, redirect, url_for, flash
 from flask_login import login_required, current_user
 from services.feature_flags import require_feature
@@ -10,6 +11,39 @@ from ScryfallFetcher import ScryfallFetcher
 # Initialize Blueprint
 edh_bp = Blueprint('edh', __name__, template_folder='templates')
 
+CHALLENGE_COLOR_ORDER = 'WUBRG'
+CHALLENGE_IDENTITY_NAMES = {
+    'W': 'White', 'U': 'Blue', 'B': 'Black', 'R': 'Red', 'G': 'Green',
+    'WU': 'Azorius', 'WB': 'Orzhov', 'WR': 'Boros', 'WG': 'Selesnya',
+    'UB': 'Dimir', 'UR': 'Izzet', 'UG': 'Simic',
+    'BR': 'Rakdos', 'BG': 'Golgari', 'RG': 'Gruul',
+    'WUB': 'Esper', 'WUR': 'Jeskai', 'WUG': 'Bant',
+    'WBR': 'Mardu', 'WBG': 'Abzan', 'WRG': 'Naya',
+    'UBR': 'Grixis', 'UBG': 'Sultai', 'URG': 'Temur', 'BRG': 'Jund',
+    'WUBR': 'Artifice', 'WUBG': 'Growth', 'WURG': 'Altruism',
+    'WBRG': 'Aggression', 'UBRG': 'Chaos',
+    'WUBRG': 'Domain','C': 'Colorless',
+}
+CHALLENGE_IDENTITY_CODES = ['C'] + [
+    ''.join(identity)
+    for size in range(1, len(CHALLENGE_COLOR_ORDER) + 1)
+    for identity in combinations(CHALLENGE_COLOR_ORDER, size)
+]
+CHALLENGE_BUILD_PHASES = (
+    'Open', 'Assigned', 'Brewing', 'Designed', 'Building',
+    'Goldfishing', 'Playtest', 'Active',
+)
+
+
+def _normalize_color_identity(value):
+    value = str(value or '').upper()
+    identity = ''.join(color for color in CHALLENGE_COLOR_ORDER if color in value)
+    return identity or 'C'
+
+
+def _color_identity_label(identity):
+    return CHALLENGE_IDENTITY_NAMES.get(identity, identity)
+
 def admin_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -18,12 +52,30 @@ def admin_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
-def resolve_card_by_name(card_name, db, fetcher):
-    """
-    Checks if a card exists in the DB by name. 
-    If not, fetches its set/collector info from Scryfall and uses ScryfallFetcher to add it.
-    """
-    # 1. Check local DB first
+def lookup_scryfall_card(card_name):
+    """Look up an exact card name on Scryfall."""
+    time.sleep(0.1)
+    response = requests.get(
+        'https://api.scryfall.com/cards/named',
+        params={'exact': card_name},
+        headers={'User-Agent': 'MTG-Collection-Tracker/1.0'},
+        timeout=20,
+    )
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    data = response.json()
+    return data if isinstance(data, dict) and data.get('object') != 'error' else None
+
+
+def color_identity_from_scryfall(card_data):
+    """Return the Scryfall color identity in WUBRG order, or C for colorless."""
+    colors = card_data.get('color_identity') or []
+    return ''.join(color for color in CHALLENGE_COLOR_ORDER if color in colors) or 'C'
+
+
+def resolve_card_by_name(card_name, db, fetcher, scryfall_data=None):
+    """Resolve a local printing or add the matching Scryfall printing."""
     db.cursor.execute('''
         SELECT cp.scryfall_id 
         FROM card_printings cp
@@ -35,30 +87,15 @@ def resolve_card_by_name(card_name, db, fetcher):
     
     if res:
         return res['scryfall_id']
-        
-    # 2. Not in DB - Ping Scryfall by exact name
-    print(f"Card not found locally. Resolving '{card_name}' via Scryfall API...")
-    
-    # Scryfall API requires a slight delay to respect rate limits (10 requests / second)
-    time.sleep(0.1) 
-    
-    # Use exact match. (Scryfall handles "Face A // Face B" syntax cleanly)
-    api_url = 'https://api.scryfall.com/cards/named'
-    response = requests.get(api_url, params={'exact': card_name}, headers={'User-Agent': 'MTG-Collection-Tracker/1.0'}, timeout=20)
-    
-    if response.status_code == 200:
-        data = response.json()
-        set_code = data.get('set')
-        collector_number = str(data.get('collector_number'))
-        
-        # 3. Trigger your existing ScryfallFetcher tool
-        print(f"Found {card_name} in set {set_code.upper()} #{collector_number}. Downloading...")
-        scryfall_id = fetcher.fetch_and_add(set_code, collector_number)
-        
-        return scryfall_id
-    else:
-        print(f"WARNING: Could not find '{card_name}' on Scryfall. Skipping.")
+
+    card_data = scryfall_data or lookup_scryfall_card(card_name)
+    if not card_data:
         return None
+    set_code = card_data.get('set')
+    collector_number = card_data.get('collector_number')
+    if not set_code or collector_number is None:
+        return None
+    return fetcher.fetch_and_add(set_code, str(collector_number))
 
 def parse_decklist_file(file_path):
     """
@@ -75,16 +112,19 @@ def parse_decklist_file(file_path):
                 continue
             
             # Match lines that start with a number (e.g., "1 Sol Ring")
-            match = re.match(r'^(\d+)\s+(.+)$', line)
+            match = re.match(r'^(\d+)\s*[xX]?\s*(.+)$', line)
             
             if match:
                 qty = int(match.group(1))
                 name = match.group(2).strip()
+                # Common exports append the printing after the card name,
+                # e.g. "1 Sol Ring (CMM) 396". Resolve by oracle name here.
+                name = re.sub(r'\s+\([A-Za-z0-9]{2,6}\)\s+\S+$', '', name).strip()
                 decklist_data.append((qty, name, current_category))
             else:
                 # If it doesn't start with a number, it's a category header
-                # Clean up formatting like "Commander" -> "Commander"
-                clean_cat = re.sub(r'\[.*?\]\s*', '', line).strip()
+                clean_cat = re.sub(r'^\s*(//|#)\s*', '', line).strip()
+                clean_cat = clean_cat.strip('[]').strip()
                 if clean_cat:
                     current_category = clean_cat
                     
@@ -171,38 +211,140 @@ def get_available_card_location(self, scryfall_id):
 @admin_required
 @require_feature("edh_decks")
 def import_deck():
+    """Create the commander entry; the decklist is uploaded from its detail page."""
     if request.method == 'POST':
-        if 'file' not in request.files:
-            return "No file part", 400
-            
-        file = request.files['file']
-        if file.filename == '':
-            return "No selected file", 400
-        
-        # Required Form Fields
-        deck_name = request.form.get('deck_name')
-        color_identity = request.form.get('color_identity')
-        commander_name = request.form.get('commander_name')
-        
-        if not all([deck_name, color_identity, commander_name]):
-            return "Missing required deck details.", 400
-        
-        # A client filename must never control a server filesystem path.
-        try:
-            with tempfile.TemporaryDirectory(prefix='mtg-deck-') as upload_folder:
-                file_path = os.path.join(upload_folder, 'deck.txt')
-                file.save(file_path)
-                process_and_import_deck(file_path, deck_name, color_identity, commander_name)
-            return "Deck Imported Successfully!"
-        except Exception as e:
-            return f"Failed to import deck: {str(e)}", 500
+        commander_name = (request.form.get('commander_name') or '').strip()
+        deck_name = (request.form.get('deck_name') or '').strip()
+        if not commander_name:
+            flash('Enter a commander name.', 'error')
+            return render_template('edh_import.html', commander_name=commander_name, deck_name=deck_name)
 
-    return render_template('edh_import.html')
+        try:
+            commander_data = lookup_scryfall_card(commander_name)
+            if not commander_data:
+                raise ValueError(f'Could not find "{commander_name}" on Scryfall. Check the spelling and try again.')
+
+            canonical_name = commander_data.get('name') or commander_name
+            deck_name = deck_name or canonical_name
+            if len(deck_name) > 255:
+                raise ValueError('Deck name must be 255 characters or fewer.')
+            color_identity = color_identity_from_scryfall(commander_data)
+
+            db = get_db()
+            try:
+                duplicate = db.cursor.execute(
+                    'SELECT 1 FROM edh_decks WHERE deck_name = ? LIMIT 1',
+                    (deck_name,),
+                ).fetchone()
+                if duplicate:
+                    raise ValueError(f'A deck named "{deck_name}" already exists.')
+
+                fetcher = ScryfallFetcher(db, setting=1)
+                commander_scryfall_id = resolve_card_by_name(
+                    canonical_name,
+                    db,
+                    fetcher,
+                    scryfall_data=commander_data,
+                )
+                if not commander_scryfall_id:
+                    raise ValueError(f'Could not add "{canonical_name}" to the card database.')
+
+                db.cursor.execute('''
+                    INSERT INTO edh_decks (deck_name, commander_scryfall_id, color_identity)
+                    VALUES (?, ?, ?)
+                ''', (deck_name, commander_scryfall_id, color_identity))
+                db.commit()
+            except Exception:
+                db.conn.rollback()
+                raise
+            finally:
+                db.close()
+
+            flash(f'Added {canonical_name} with {color_identity} color identity. Upload its decklist below.', 'success')
+            return redirect(url_for('edh.edh_view', deck_name=deck_name))
+        except (ValueError, requests.RequestException) as error:
+            flash(f'Commander was not added: {error}', 'error')
+        except Exception:
+            flash('Commander could not be added because of a database or card import error.', 'error')
+
+    return render_template(
+        'edh_import.html',
+        commander_name=(request.form.get('commander_name') or '').strip(),
+        deck_name=(request.form.get('deck_name') or '').strip(),
+    )
+
+@edh_bp.route('/deck/<int:deck_id>/replace-decklist', methods=['POST'])
+@login_required
+@admin_required
+@require_feature("edh_decks")
+def replace_decklist(deck_id):
+    """Replace an existing deck's card list from a text decklist upload."""
+    db = get_db()
+    deck = db.cursor.execute(
+        "SELECT deck_id, deck_name FROM edh_decks WHERE deck_id = ?",
+        (deck_id,)
+    ).fetchone()
+    if not deck:
+        db.close()
+        abort(404, description="Deck not found.")
+
+    upload = request.files.get('file')
+    if not upload or not upload.filename:
+        flash('Choose a .txt decklist to upload.', 'error')
+        db.close()
+        return redirect(url_for('edh.edh_view', deck_name=deck['deck_name']))
+
+    try:
+        with tempfile.TemporaryDirectory(prefix='mtg-deck-refresh-') as upload_folder:
+            file_path = os.path.join(upload_folder, 'deck.txt')
+            upload.save(file_path)
+            parsed_cards = parse_decklist_file(file_path)
+
+        if not parsed_cards:
+            raise ValueError('No decklist entries were found in that file.')
+
+        fetcher = ScryfallFetcher(db, setting=1)
+        resolved = {}
+        for quantity, card_name, category in parsed_cards:
+            if quantity < 1:
+                raise ValueError(f'Invalid quantity for {card_name}.')
+            scryfall_id = resolve_card_by_name(card_name, db, fetcher)
+            if not scryfall_id:
+                raise ValueError(f'Could not resolve "{card_name}". The existing decklist was kept.')
+
+            if scryfall_id in resolved:
+                resolved[scryfall_id]['quantity'] += quantity
+            else:
+                resolved[scryfall_id] = {
+                    'quantity': quantity,
+                    'category': category,
+                }
+
+        # Resolve every card before touching the saved list. The delete and
+        # replacement inserts then commit together, so a DB error preserves it.
+        db.conn.execute('BEGIN IMMEDIATE')
+        db.cursor.execute('DELETE FROM edh_deck_cards WHERE deck_id = ?', (deck_id,))
+        db.cursor.executemany('''
+            INSERT INTO edh_deck_cards (deck_id, scryfall_id, quantity, category)
+            VALUES (?, ?, ?, ?)
+        ''', [
+            (deck_id, scryfall_id, card['quantity'], card['category'])
+            for scryfall_id, card in resolved.items()
+        ])
+        db.commit()
+        flash(f"Updated {deck['deck_name']} with {len(resolved)} decklist entries.", 'success')
+    except Exception as e:
+        db.conn.rollback()
+        flash(f'Decklist was not updated: {e}', 'error')
+    finally:
+        db.close()
+
+    return redirect(url_for('edh.edh_view', deck_name=deck['deck_name']))
 
 @edh_bp.route('/edh/gallery')
 @require_feature("edh_decks")
 def edh_gallery():
-    """Renders the EDH Gallery View."""
+    """Renders the EDH gallery and its simple 32-identity tracker."""
     db = get_db() 
     
     decks = db.cursor.execute('''
@@ -210,6 +352,7 @@ def edh_gallery():
             d.deck_id, 
             d.deck_name, 
             d.color_identity, 
+            d.build_phase,
             cd.name AS commander_name, 
             cp.image_url
         FROM edh_decks d
@@ -219,7 +362,42 @@ def edh_gallery():
     ''').fetchall()
     
     db.close()
-    return render_template('edh_gallery.html', decks=decks)
+
+    decks_by_identity = {}
+    for row in decks:
+        deck = dict(row)
+        identity = _normalize_color_identity(deck.get('color_identity'))
+        decks_by_identity.setdefault(identity, []).append(deck)
+
+    phase_codes = {
+        'Open': 'OP',
+        'Assigned': 'AS',
+        'Brewing': 'BR',
+        'Designed': 'DS',
+        'Building': 'BL',
+        'Goldfishing': 'GF',
+        'Playtest': 'PT',
+        'Active': 'AC',
+    }
+
+    identity_slots = [
+        {
+            'code': identity,
+            'label': _color_identity_label(identity),
+            'decks': decks_by_identity.get(identity, []),
+        }
+        for identity in CHALLENGE_IDENTITY_CODES
+    ]
+    filled_identity_count = sum(bool(slot['decks']) for slot in identity_slots)
+
+    return render_template(
+        'edh_gallery.html',
+        decks=decks,
+        identity_slots=identity_slots,
+        filled_identity_count=filled_identity_count,
+        phase_codes=phase_codes,
+        gallery_view='identities' if request.args.get('view') == 'identities' else 'decks',
+    )
 
 @edh_bp.route('/edh/view/<deck_name>')
 @require_feature("edh_decks")
@@ -236,6 +414,7 @@ def edh_view(deck_name):
             d.deck_id, 
             d.deck_name, 
             d.color_identity, 
+            d.build_phase,
             cd.name AS commander_name, 
             cp.image_url
         FROM edh_decks d
@@ -279,7 +458,6 @@ def edh_view(deck_name):
         'Planeswalkers': [], 'Battles': [], 'Instants': [], 
         'Sorceries': [], 'Lands': [], 'Other': []
     }
-    mana_curve = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, '6+': 0}
     
     for row in cards_data:
         card = dict(row)
@@ -339,30 +517,52 @@ def edh_view(deck_name):
         card['is_owned'] = card['quantity_owned'] >= card['quantity_needed']
         categorized_cards[cat].append(card)
         
-        if cat != 'Lands':
-            cmc = int(card['cmc']) if card['cmc'] is not None else 0
-            if cmc >= 6:
-                mana_curve['6+'] += card['quantity_needed']
-            else:
-                mana_curve[cmc] += card['quantity_needed']
 
     # CRITICAL: Moved db.close() to AFTER the loop completes!
     db.close()
-
-    total_non_lands = sum(mana_curve.values())
-    mana_curve_percentages = {
-        k: (v / total_non_lands * 100) if total_non_lands > 0 else 0 
-        for k, v in mana_curve.items()
-    }
 
     active_categories = {k: v for k, v in categorized_cards.items() if len(v) > 0}
 
     return render_template(
         'edh_detail.html', 
-        deck=deck, 
-        cards=active_categories, 
-        mana_curve=mana_curve_percentages
+        deck=deck,
+        cards=active_categories,
+        build_phases=CHALLENGE_BUILD_PHASES,
     )
+
+
+@edh_bp.route('/deck/<int:deck_id>/build-phase', methods=['POST'])
+@login_required
+@admin_required
+@require_feature("edh_decks")
+def update_deck_build_phase(deck_id):
+    phase = (request.form.get('build_phase') or '').strip()
+    if phase not in CHALLENGE_BUILD_PHASES:
+        abort(400, description="Invalid Commander build phase.")
+
+    db = get_db()
+    try:
+        deck = db.cursor.execute(
+            "SELECT deck_name FROM edh_decks WHERE deck_id = ?",
+            (deck_id,),
+        ).fetchone()
+        if not deck:
+            abort(404, description="Commander deck not found.")
+
+        db.cursor.execute(
+            "UPDATE edh_decks SET build_phase = ? WHERE deck_id = ?",
+            (phase, deck_id),
+        )
+        db.commit()
+        flash(f"Updated {deck['deck_name']} to {phase}.", 'success')
+        deck_name = deck['deck_name']
+    except Exception:
+        db.conn.rollback()
+        raise
+    finally:
+        db.close()
+
+    return redirect(url_for('edh.edh_view', deck_name=deck_name))
     
 @edh_bp.route('/deck/<int:deck_id>/add/<string:scryfall_id>', methods=['POST'])
 @login_required

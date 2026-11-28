@@ -648,7 +648,7 @@ def build_prices_by_product_id(prices):
         finish = price_finish_from_subtype(price_obj.get("subTypeName"))
         selected_price = choose_tcgcsv_price(price_obj)
 
-        if product_id and selected_price is not None:
+        if product_id is not None and selected_price is not None:
             prices_by_product_id[product_id][finish] = selected_price
 
     return prices_by_product_id
@@ -1364,7 +1364,7 @@ def normalize_local_price_snapshot_row(row):
     group_id = _first_present(row, "group_id", "groupId")
     subtype_name = _first_present(row, "sub_type_name", "subTypeName") or ""
 
-    if not product_id or not group_id:
+    if product_id is None or group_id is None:
         return None
 
     try:
