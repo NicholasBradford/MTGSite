@@ -16,12 +16,14 @@ class CardDB:
     def __init__(self, db_path=None):
         self.trace_id = random.randint(1000, 9999)
 
-        if db_path is None:
-            db_path = os.environ.get('DB_PATH')
-
-        self.db_path = db_path
-
-        self.conn = sqlite3.connect(db_path, timeout=10.0, check_same_thread=False)
+        db_path = db_path or os.environ.get("DB_PATH")
+        
+        if not db_path:
+            raise RuntimeError("DB_PATH is not configured")
+        self.db_path = os.fspath(db_path)
+        self.conn = sqlite3.connect(
+            self.db_path, timeout=10.0, check_same_thread=False
+        )
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.cursor = self.conn.cursor()
@@ -596,7 +598,11 @@ class CardDB:
             END;
         """)  
         
-        self.initialize_locations()
+        row = self.cursor.execute(
+            "SELECT 1 FROM locations WHERE location_id = 1"
+        ).fetchone()
+        if row is None:
+            self.initialize_locations()
 
         if bootstrap_local_price_index is None:
             bootstrap_local_price_index = (

@@ -193,11 +193,11 @@ def fetch_planeswalker_cards():
         faces = card.get("card_faces") or []
         return faces[0].get("oracle_id") if faces else None
 
-    seen_oracle_ids = set()
+    cards_by_oracle_id = {}
     for query in query_passes:
         # Scryfall's regular-printing pass is authoritative. The second pass
         # contributes only cards that had no regular English paper printing.
-        if seen_oracle_ids:
+        if cards_by_oracle_id:
             time.sleep(0.1)
 
         for card in search_cards(query):
@@ -207,16 +207,32 @@ def fetch_planeswalker_cards():
                 continue
 
             oracle_id = card_oracle_id(card)
-            if oracle_id and oracle_id in seen_oracle_ids:
+            if oracle_id and oracle_id in cards_by_oracle_id:
                 continue
-            if oracle_id:
-                seen_oracle_ids.add(oracle_id)
+            # Keep an ID-less card too, using its name as a stable fallback key.
+            key = oracle_id or f"name:{card.get('name', '').lower()}"
+            cards_by_oracle_id[key] = card
 
-            if card.get("name") == "Urza, Planeswalker":
-                yield fetch_named_card_exact("Urza, Lord Protector", set_code="bro")
-                yield fetch_named_card_exact("The Mightstone and Weakstone", set_code="bro")
-            else:
-                yield card
+    # The fallback query runs after the regular-printing query, so its results
+    # must be merged by the selected printing's release date before assigning
+    # tracker order. Otherwise special-only cards (for example Jace and
+    # Quintorius) appear after much newer sets.
+    ordered_cards = sorted(
+        cards_by_oracle_id.values(),
+        key=lambda card: (
+            card.get("released_at") or "9999-12-31",
+            card.get("set", "").lower(),
+            str(card.get("collector_number", "")),
+            card.get("name", "").lower(),
+        ),
+    )
+
+    for card in ordered_cards:
+        if card.get("name") == "Urza, Planeswalker":
+            yield fetch_named_card_exact("Urza, Lord Protector", set_code="bro")
+            yield fetch_named_card_exact("The Mightstone and Weakstone", set_code="bro")
+        else:
+            yield card
 
 
 # ---------------------------------------------------------------------------
@@ -501,7 +517,7 @@ def collect_cards_by_set():
 
 
 def add_new_planeswalkers_to_tracker(manager):
-    """Query Scryfall and add only planeswalkers whose Oracle IDs are not tracked."""
+    """Add new walkers and refresh release order for all discovered walkers."""
     cursor = manager.cursor
     ensure_planeswalker_sort_index_column(cursor)
 
@@ -511,14 +527,11 @@ def add_new_planeswalkers_to_tracker(manager):
             "SELECT oracle_id FROM planeswalker_tracker"
         ).fetchall()
     }
-    max_sort_index = cursor.execute(
-        "SELECT COALESCE(MAX(sort_index), COUNT(*), 0) FROM planeswalker_tracker"
-    ).fetchone()[0]
-
     grouped_cards = collect_cards_by_set()
     added_count = 0
     image_failures = []
-    next_sort_index = int(max_sort_index or 0) + 1
+    ordered_oracle_ids = set()
+    sort_index = 1
 
     for cards in grouped_cards.values():
         for card in sorted(cards, key=walker_sort_key):
@@ -526,21 +539,42 @@ def add_new_planeswalkers_to_tracker(manager):
             if not oracle_id and card.get("card_faces"):
                 oracle_id = card["card_faces"][0].get("oracle_id")
 
-            if not oracle_id or oracle_id in tracked_ids:
+            if not oracle_id:
                 continue
 
-            inserted, image_processed = process_tracker_card(
-                cursor, card, next_sort_index
-            )
-            if not inserted:
+            ordered_oracle_ids.add(oracle_id)
+            if oracle_id in tracked_ids:
+                # Refresh the row's chosen printing and release-order position.
+                upsert_planeswalker_tracker(cursor, card, sort_index)
+            else:
+                inserted, image_processed = process_tracker_card(
+                    cursor, card, sort_index
+                )
+                if inserted:
+                    added_count += 1
+                    if not image_processed:
+                        image_failures.append(card.get("name", "Unknown planeswalker"))
                 tracked_ids.add(oracle_id)
-                continue
 
-            tracked_ids.add(oracle_id)
-            added_count += 1
-            next_sort_index += 1
-            if not image_processed:
-                image_failures.append(card.get("name", "Unknown planeswalker"))
+            sort_index += 1
+
+    # Keep any legacy tracker entries absent from the current Scryfall query
+    # after the ordered backbone instead of leaving duplicate/stale positions.
+    remaining_rows = cursor.execute(
+        "SELECT oracle_id FROM planeswalker_tracker ORDER BY release_date, name"
+    ).fetchall()
+    for row in remaining_rows:
+        oracle_id = row[0]
+        if oracle_id in ordered_oracle_ids:
+            continue
+        cursor.execute(
+            "UPDATE planeswalker_tracker SET sort_index = ? WHERE oracle_id = ?",
+            (sort_index, oracle_id),
+        )
+        sort_index += 1
+
+    if added_count:
+        print(f"Added {added_count} new tracker card(s).")
 
     status = "Success"
     message = f"Scryfall check found and added {added_count} new planeswalker(s)."
